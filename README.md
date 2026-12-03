@@ -1,0 +1,81 @@
+# BreakBuddy
+
+Break reminders for long desk days, with first-class support for sit-stand desks.
+Runs quietly in the system tray (menu bar on macOS) on **Windows, macOS and Linux**.
+
+- **Sit-stand cycle**: sit, stand, move (default 20 / 8 / 2 minutes), with a different stretch suggestion each time
+- **20-20-20 eye breaks**: every 20 minutes look about 6 m (20 ft) away for 20 seconds
+- **Long breaks**: a 10-minute break away from the desk every 2.5 hours
+- **Meal breaks** at the times you choose
+- **End-of-day nudge** after a set number of active hours
+- **Working hours and days**, including shifts that run past midnight (e.g. 15:00 to 00:30)
+- **Knows when you step away**: no keyboard/mouse activity, a locked screen or sleep counts as a break and the timers restart
+- **Pop-up reminders** with a countdown, Done and Snooze (they still show in Do Not Disturb), or system notifications, or both
+- **Pause** for 30 min / 1 h / 2 h / the rest of the session from the tray menu
+- **Start at sign-in**
+- Everything stays on your computer: no account, no network access, no tracking
+
+All of it is configurable in the **Settings** window (tray icon → Settings…).
+
+## Install
+
+Download the installer for your system from the [Releases](../../releases) page.
+
+| System | File | Notes |
+| --- | --- | --- |
+| Windows 10/11 | `BreakBuddy-Setup-x.y.z-x64.exe` (or `-arm64`) | Unsigned builds: on the SmartScreen warning click **More info → Run anyway**. |
+| macOS 11+ | `BreakBuddy-x.y.z-arm64.dmg` (Apple silicon) or `-x64.dmg` (Intel) | Unsigned builds: open it once with right-click → **Open**, or allow it in System Settings → Privacy & Security. |
+| Linux | `BreakBuddy-x.y.z-x86_64.AppImage` or `.deb` | AppImage: `chmod +x` and run. On GNOME, tray icons need the *AppIndicator* extension. |
+
+After installing, BreakBuddy opens its settings once. Set your working hours, close the window, and it keeps running from the tray.
+
+## Using it
+
+Click (Windows/Linux) or open (macOS) the tray icon to see what's coming next and today's totals, and to:
+
+- **I just took a break**: restart all timers
+- **Pause / Resume reminders**
+- **Settings…**
+- **Show a test reminder**
+- **Quit**
+
+## Development
+
+Requires Node.js 22+.
+
+```bash
+npm install
+npm start          # run the app
+npm test           # unit tests for the scheduler and settings
+npm run icons      # regenerate icons (needs Python + Pillow)
+npm run dist       # build installers for the current OS into dist/
+```
+
+Code layout:
+
+- `src/scheduler.js`: all reminder timing logic, pure and unit-tested
+- `src/settings.js`: settings defaults, validation and storage (`settings.json` in the app's user-data folder)
+- `src/main.js`: Electron main process (tray, pop-ups, notifications, idle detection)
+- `src/renderer/`: the settings page and the pop-up
+
+## Releasing
+
+Push a version tag and GitHub Actions builds Windows, macOS and Linux installers and attaches them to a draft release:
+
+```bash
+npm version 1.0.1
+git push --follow-tags
+```
+
+Builds are unsigned unless you add code-signing secrets (see `.github/workflows/release.yml`).
+Signing removes the Windows SmartScreen and macOS Gatekeeper warnings.
+
+## Health note
+
+BreakBuddy is a reminder tool, not medical advice. The defaults follow common ergonomics guidance
+(frequent short movement breaks, the 20-20-20 rule, alternating sitting and standing). If you have pain
+that doesn't go away, see a doctor or physiotherapist.
+
+## License
+
+MIT

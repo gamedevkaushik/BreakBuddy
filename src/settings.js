@@ -1,0 +1,125 @@
+'use strict';
+
+const fs = require('fs');
+const path = require('path');
+
+const DEFAULTS = Object.freeze({
+  version: 1,
+  firstRunDone: false,
+  workHours: { enabled: true, days: [1, 2, 3, 4, 5], start: '09:00', end: '18:00' },
+  sitStand: { enabled: true, sitMin: 20, standMin: 8, moveMin: 2 },
+  eyes: { enabled: true, everyMin: 20 },
+  longBreak: { enabled: true, everyMin: 150, durationMin: 10 },
+  meals: [{ time: '13:00', label: 'Lunch' }],
+  idle: { resetMin: 5, longBreakMin: 10 },
+  workdayNudge: { enabled: true, hours: 9 },
+  reminders: { style: 'popup', sound: true },
+  startAtLogin: true,
+});
+
+const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
+
+function clone(o) {
+  return JSON.parse(JSON.stringify(o));
+}
+
+function num(v, def, min, max) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return def;
+  return Math.min(max, Math.max(min, Math.round(n)));
+}
+
+function bool(v, def) {
+  return typeof v === 'boolean' ? v : def;
+}
+
+function time(v, def) {
+  return typeof v === 'string' && TIME_RE.test(v) ? v : def;
+}
+
+/** Merge anything (possibly old, partial or hand-edited) onto the defaults and clamp it. */
+function normalize(input) {
+  const d = DEFAULTS;
+  const i = input && typeof input === 'object' ? input : {};
+  const g = (k) => (i[k] && typeof i[k] === 'object' ? i[k] : {});
+
+  const wh = g('workHours');
+  const days = Array.isArray(wh.days)
+    ? [...new Set(wh.days.map(Number).filter((x) => Number.isInteger(x) && x >= 0 && x <= 6))].sort()
+    : d.workHours.days.slice();
+
+  const meals = Array.isArray(i.meals)
+    ? i.meals
+        .filter((m) => m && TIME_RE.test(m.time))
+        .slice(0, 8)
+        .map((m) => ({ time: m.time, label: String(m.label || 'Meal').slice(0, 40) }))
+    : clone(d.meals);
+
+  const style = ['popup', 'notification', 'both'].includes(g('reminders').style)
+    ? g('reminders').style
+    : d.reminders.style;
+
+  return {
+    version: 1,
+    firstRunDone: bool(i.firstRunDone, false),
+    workHours: {
+      enabled: bool(wh.enabled, d.workHours.enabled),
+      days,
+      start: time(wh.start, d.workHours.start),
+      end: time(wh.end, d.workHours.end),
+    },
+    sitStand: {
+      enabled: bool(g('sitStand').enabled, d.sitStand.enabled),
+      sitMin: num(g('sitStand').sitMin, d.sitStand.sitMin, 5, 120),
+      standMin: num(g('sitStand').standMin, d.sitStand.standMin, 1, 60),
+      moveMin: num(g('sitStand').moveMin, d.sitStand.moveMin, 1, 15),
+    },
+    eyes: {
+      enabled: bool(g('eyes').enabled, d.eyes.enabled),
+      everyMin: num(g('eyes').everyMin, d.eyes.everyMin, 5, 120),
+    },
+    longBreak: {
+      enabled: bool(g('longBreak').enabled, d.longBreak.enabled),
+      everyMin: num(g('longBreak').everyMin, d.longBreak.everyMin, 30, 480),
+      durationMin: num(g('longBreak').durationMin, d.longBreak.durationMin, 1, 60),
+    },
+    meals,
+    idle: {
+      resetMin: num(g('idle').resetMin, d.idle.resetMin, 1, 60),
+      longBreakMin: num(g('idle').longBreakMin, d.idle.longBreakMin, 1, 120),
+    },
+    workdayNudge: {
+      enabled: bool(g('workdayNudge').enabled, d.workdayNudge.enabled),
+      hours: num(g('workdayNudge').hours, d.workdayNudge.hours, 1, 16),
+    },
+    reminders: { style, sound: bool(g('reminders').sound, d.reminders.sound) },
+    startAtLogin: bool(i.startAtLogin, d.startAtLogin),
+  };
+}
+
+class SettingsStore {
+  constructor(dir) {
+    this.file = path.join(dir, 'settings.json');
+    this.data = normalize(null);
+  }
+
+  load() {
+    try {
+      this.data = normalize(JSON.parse(fs.readFileSync(this.file, 'utf8')));
+    } catch {
+      this.data = normalize(null);
+    }
+    return this.data;
+  }
+
+  save(next) {
+    this.data = normalize(next);
+    fs.mkdirSync(path.dirname(this.file), { recursive: true });
+    const tmp = `${this.file}.tmp`;
+    fs.writeFileSync(tmp, JSON.stringify(this.data, null, 2));
+    fs.renameSync(tmp, this.file);
+    return this.data;
+  }
+}
+
+module.exports = { DEFAULTS, normalize, SettingsStore };

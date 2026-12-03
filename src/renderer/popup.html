@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'" />
+  <title>BreakBuddy</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <main id="card" class="card" data-kind="stand">
+    <header>
+      <span class="dot" aria-hidden="true"></span>
+      <h1 id="title">Time to stand</h1>
+    </header>
+    <ul id="lines"></ul>
+    <div id="timer" class="timer" hidden>
+      <div class="bar"><div id="fill" class="fill"></div></div>
+      <span id="left" class="left">0:20</span>
+    </div>
+    <footer>
+      <button id="snooze" class="ghost" type="button">Snooze 5 min</button>
+      <button id="done" class="primary" type="button">Done</button>
+    </footer>
+  </main>
+  <script src="popup.js"></script>
+</body>
+</html>

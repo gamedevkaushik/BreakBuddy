@@ -1,0 +1,135 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:" />
+  <title>BreakBuddy Settings</title>
+  <link rel="stylesheet" href="settings.css" />
+</head>
+<body>
+  <header class="top">
+    <img src="../../assets/icon.png" alt="" class="logo" />
+    <div>
+      <h1>BreakBuddy</h1>
+      <p class="sub">Changes save automatically and apply right away.</p>
+    </div>
+    <span id="saved" class="saved" aria-live="polite"></span>
+  </header>
+
+  <main>
+    <section class="card">
+      <div class="head">
+        <h2>Working hours</h2>
+        <label class="switch"><input type="checkbox" data-path="workHours.enabled" /><span></span></label>
+      </div>
+      <p class="hint">Reminders only run during these hours. Turn off to get reminders at any time.</p>
+      <div class="dep" data-dep="workHours.enabled">
+        <div class="days" id="days" role="group" aria-label="Working days"></div>
+        <div class="row">
+          <label>Start <input type="time" data-path="workHours.start" /></label>
+          <label>End <input type="time" data-path="workHours.end" /></label>
+        </div>
+        <p class="hint" id="shiftHint"></p>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="head">
+        <h2>Sit-stand cycle</h2>
+        <label class="switch"><input type="checkbox" data-path="sitStand.enabled" /><span></span></label>
+      </div>
+      <p class="hint">For a height-adjustable desk. Cornell's ergonomics guidance suggests roughly 20 sitting, 8 standing, 2 moving.</p>
+      <div class="dep row" data-dep="sitStand.enabled">
+        <label>Sit <span class="num"><input type="number" min="5" max="120" data-path="sitStand.sitMin" /> min</span></label>
+        <label>Stand <span class="num"><input type="number" min="1" max="60" data-path="sitStand.standMin" /> min</span></label>
+        <label>Move <span class="num"><input type="number" min="1" max="15" data-path="sitStand.moveMin" /> min</span></label>
+      </div>
+      <p class="hint dep" data-dep="sitStand.enabled" id="cycleHint"></p>
+    </section>
+
+    <section class="card">
+      <div class="head">
+        <h2>Eye breaks (20-20-20)</h2>
+        <label class="switch"><input type="checkbox" data-path="eyes.enabled" /><span></span></label>
+      </div>
+      <p class="hint">Look about 6 m (20 ft) away for 20 seconds. Folded into the stand reminder when they line up.</p>
+      <div class="dep row" data-dep="eyes.enabled">
+        <label>Every <span class="num"><input type="number" min="5" max="120" data-path="eyes.everyMin" /> min</span></label>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="head">
+        <h2>Long breaks</h2>
+        <label class="switch"><input type="checkbox" data-path="longBreak.enabled" /><span></span></label>
+      </div>
+      <p class="hint">A proper break away from the desk.</p>
+      <div class="dep row" data-dep="longBreak.enabled">
+        <label>Every <span class="num"><input type="number" min="30" max="480" data-path="longBreak.everyMin" /> min</span></label>
+        <label>For <span class="num"><input type="number" min="1" max="60" data-path="longBreak.durationMin" /> min</span></label>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="head"><h2>Meal breaks</h2></div>
+      <p class="hint">A reminder at each time, once per working session.</p>
+      <div id="meals" class="meals"></div>
+      <button type="button" id="addMeal" class="ghost">+ Add meal</button>
+    </section>
+
+    <section class="card">
+      <div class="head"><h2>When you step away</h2></div>
+      <p class="hint">No keyboard or mouse use (or a locked screen) counts as a break, and timers restart when you return.</p>
+      <div class="row">
+        <label>Counts as a break after <span class="num"><input type="number" min="1" max="60" data-path="idle.resetMin" /> min</span></label>
+        <label>Counts as a long break after <span class="num"><input type="number" min="1" max="120" data-path="idle.longBreakMin" /> min</span></label>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="head">
+        <h2>End-of-day nudge</h2>
+        <label class="switch"><input type="checkbox" data-path="workdayNudge.enabled" /><span></span></label>
+      </div>
+      <div class="dep row" data-dep="workdayNudge.enabled">
+        <label>After <span class="num"><input type="number" min="1" max="16" data-path="workdayNudge.hours" /> hours</span> of active desk time</label>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="head"><h2>How reminders appear</h2></div>
+      <div class="choices" role="radiogroup" aria-label="Reminder style">
+        <label class="choice"><input type="radio" name="style" value="popup" data-path="reminders.style" />
+          <span><b>Pop-up window</b><small>Corner card with a countdown, Done and Snooze. Shows even in Do Not Disturb.</small></span></label>
+        <label class="choice"><input type="radio" name="style" value="notification" data-path="reminders.style" />
+          <span><b>System notification</b><small>Uses your OS notifications. Hidden by Do Not Disturb / Focus.</small></span></label>
+        <label class="choice"><input type="radio" name="style" value="both" data-path="reminders.style" />
+          <span><b>Both</b><small>Pop-up plus notification.</small></span></label>
+      </div>
+      <label class="inline"><input type="checkbox" data-path="reminders.sound" /> Play a soft chime</label>
+      <div class="tests">
+        <span>Try one:</span>
+        <button type="button" class="ghost" data-test="stand">Stand</button>
+        <button type="button" class="ghost" data-test="move">Move</button>
+        <button type="button" class="ghost" data-test="eyes">Eyes</button>
+        <button type="button" class="ghost" data-test="long">Long break</button>
+        <button type="button" class="ghost" data-test="meal">Meal</button>
+      </div>
+    </section>
+
+    <section class="card">
+      <div class="head"><h2>General</h2></div>
+      <label class="inline"><input type="checkbox" data-path="startAtLogin" /> Start BreakBuddy when I sign in</label>
+      <p class="hint" id="devHint" hidden>Start-at-login only applies to the installed app.</p>
+    </section>
+  </main>
+
+  <footer class="bottom">
+    <button type="button" id="reset" class="ghost">Restore defaults</button>
+    <span class="meta" id="meta"></span>
+    <button type="button" id="close" class="primary">Close</button>
+  </footer>
+
+  <script src="settings.js"></script>
+</body>
+</html>

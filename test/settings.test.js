@@ -1,0 +1,41 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const fs = require('fs');
+const os = require('os');
+const path = require('path');
+const { normalize, DEFAULTS, SettingsStore } = require('../src/settings');
+
+test('normalize fills defaults', () => {
+  const n = normalize(null);
+  assert.deepEqual(n.sitStand, DEFAULTS.sitStand);
+  assert.equal(n.reminders.style, 'popup');
+});
+
+test('normalize clamps and rejects junk', () => {
+  const n = normalize({
+    sitStand: { sitMin: 1000, standMin: -5, moveMin: 'x' },
+    workHours: { days: [1, 1, 9, 'a', 3], start: '25:00', end: '07:30' },
+    meals: [{ time: '19:00', label: 'Dinner' }, { time: 'nope' }],
+    reminders: { style: 'shout' },
+  });
+  assert.equal(n.sitStand.sitMin, 120);
+  assert.equal(n.sitStand.standMin, 1);
+  assert.equal(n.sitStand.moveMin, DEFAULTS.sitStand.moveMin);
+  assert.deepEqual(n.workHours.days, [1, 3]);
+  assert.equal(n.workHours.start, DEFAULTS.workHours.start);
+  assert.equal(n.workHours.end, '07:30');
+  assert.deepEqual(n.meals, [{ time: '19:00', label: 'Dinner' }]);
+  assert.equal(n.reminders.style, 'popup');
+});
+
+test('store round-trips and survives a corrupt file', () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'bb-'));
+  const s = new SettingsStore(dir);
+  s.save({ ...DEFAULTS, eyes: { enabled: false, everyMin: 30 } });
+  const s2 = new SettingsStore(dir);
+  assert.deepEqual(s2.load().eyes, { enabled: false, everyMin: 30 });
+  fs.writeFileSync(path.join(dir, 'settings.json'), '{oops');
+  assert.deepEqual(s2.load(), normalize(null));
+});

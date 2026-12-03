@@ -1,0 +1,403 @@
+'use strict';
+
+const path = require('path');
+const {
+  app,
+  BrowserWindow,
+  Menu,
+  Notification,
+  Tray,
+  ipcMain,
+  nativeImage,
+  powerMonitor,
+  screen,
+  shell,
+} = require('electron');
+
+const { Scheduler, fmtMin } = require('./scheduler');
+const { SettingsStore, DEFAULTS } = require('./settings');
+const { applyStartAtLogin } = require('./autostart');
+
+const TICK_MS = 15 * 1000;
+const PROJECT_URL = 'https://github.com/OWNER/breakbuddy';
+const ASSETS = path.join(__dirname, '..', 'assets');
+const isMac = process.platform === 'darwin';
+
+// Smoke-test hook used in CI: start, run a few ticks, write a report, quit.
+const SELFTEST = process.env.BREAKBUDDY_SELFTEST || '';
+
+if (!app.requestSingleInstanceLock()) {
+  app.quit();
+}
+
+if (process.platform === 'win32') app.setAppUserModelId('io.github.breakbuddy');
+
+let store;
+let scheduler;
+let tray = null;
+let settingsWin = null;
+let popupWin = null;
+let popupReady = false;
+let popupQueue = [];
+let currentReminder = null;
+let lastMode = 'active';
+let lockedAt = null;
+let timer = null;
+
+// ---------------------------------------------------------------- reminders
+
+function idleSeconds() {
+  if (lockedAt) return (Date.now() - lockedAt) / 1000;
+  try {
+    return powerMonitor.getSystemIdleTime();
+  } catch {
+    return 0;
+  }
+}
+
+function tick() {
+  const now = new Date();
+  const { reminders, mode } = scheduler.tick(now, idleSeconds());
+  lastMode = mode;
+  for (const r of reminders) showReminder(r);
+  refreshTray();
+}
+
+function showReminder(reminder) {
+  const style = store.data.reminders.style;
+  if (style === 'notification' || style === 'both') showNotification(reminder);
+  if (style === 'popup' || style === 'both') {
+    popupQueue.push(reminder);
+    if (!currentReminder) nextPopup();
+  }
+}
+
+function showNotification(reminder) {
+  if (!Notification.isSupported()) return;
+  const n = new Notification({
+    title: reminder.title,
+    body: reminder.lines.join('\n'),
+    silent: !store.data.reminders.sound,
+    icon: isMac ? undefined : path.join(ASSETS, 'icon.png'),
+    timeoutType: reminder.sticky ? 'never' : 'default',
+  });
+  n.on('click', () => openSettings());
+  n.show();
+}
+
+function ensurePopup() {
+  if (popupWin && !popupWin.isDestroyed()) return popupWin;
+  popupReady = false;
+  popupWin = new BrowserWindow({
+    width: 380,
+    height: 200,
+    show: false,
+    frame: false,
+    resizable: false,
+    movable: true,
+    minimizable: false,
+    maximizable: false,
+    fullscreenable: false,
+    skipTaskbar: true,
+    alwaysOnTop: true,
+    transparent: false,
+    backgroundColor: '#1f2430',
+    title: 'BreakBuddy',
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+    },
+  });
+  popupWin.setAlwaysOnTop(true, 'floating');
+  if (isMac) popupWin.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+  popupWin.loadFile(path.join(__dirname, 'renderer', 'popup.html'));
+  popupWin.webContents.once('did-finish-load', () => {
+    popupReady = true;
+    if (currentReminder) sendToPopup(currentReminder);
+  });
+  popupWin.on('closed', () => {
+    popupWin = null;
+    popupReady = false;
+  });
+  return popupWin;
+}
+
+function placePopup(height) {
+  if (!popupWin || popupWin.isDestroyed()) return;
+  const { workArea } = screen.getPrimaryDisplay();
+  const w = 380;
+  const h = Math.max(150, Math.min(420, Math.round(height)));
+  popupWin.setBounds({ x: workArea.x + workArea.width - w - 16, y: workArea.y + workArea.height - h - 16, width: w, height: h });
+}
+
+function sendToPopup(reminder) {
+  popupWin.webContents.send('popup:show', { reminder, sound: store.data.reminders.sound });
+  placePopup(200);
+  popupWin.showInactive();
+}
+
+function nextPopup() {
+  currentReminder = popupQueue.shift() || null;
+  if (!currentReminder) {
+    if (popupWin && !popupWin.isDestroyed()) popupWin.hide();
+    return;
+  }
+  ensurePopup();
+  if (popupReady) sendToPopup(currentReminder);
+}
+
+ipcMain.on('popup:done', () => nextPopup());
+ipcMain.on('popup:snooze', (_e, minutes) => {
+  if (currentReminder) {
+    const { snoozed, ...rest } = currentReminder;
+    scheduler.snooze(rest, Number(minutes) || 5, new Date());
+  }
+  nextPopup();
+});
+ipcMain.on('popup:resize', (_e, height) => placePopup(Number(height) || 200));
+
+// --------------------------------------------------------------------- tray
+
+function trayIcon() {
+  if (isMac) {
+    const img = nativeImage.createFromPath(path.join(ASSETS, 'trayTemplate.png'));
+    img.setTemplateImage(true);
+    return img;
+  }
+  return nativeImage.createFromPath(path.join(ASSETS, 'tray.png'));
+}
+
+function pauseFor(minutes) {
+  scheduler.pause(new Date(Date.now() + minutes * 60000), new Date());
+  refreshTray();
+}
+
+function buildMenu() {
+  const lines = scheduler.status(new Date(), lastMode);
+  const s = scheduler.state.stats;
+  const breaks = s.move + s.long + s.meal + s.away;
+  const paused = scheduler.isPaused();
+  return Menu.buildFromTemplate([
+    ...lines.map((label) => ({ label, enabled: false })),
+    { type: 'separator' },
+    { label: `Today: ${fmtMin(s.activeMin)} active, ${s.stand} stands, ${breaks} breaks`, enabled: false },
+    { type: 'separator' },
+    {
+      label: 'I just took a break',
+      click: () => {
+        scheduler.tookBreak(new Date());
+        refreshTray();
+      },
+    },
+    paused
+      ? {
+          label: 'Resume reminders',
+          click: () => {
+            scheduler.resume(new Date());
+            refreshTray();
+          },
+        }
+      : {
+          label: 'Pause',
+          submenu: [
+            { label: '30 minutes', click: () => pauseFor(30) },
+            { label: '1 hour', click: () => pauseFor(60) },
+            { label: '2 hours', click: () => pauseFor(120) },
+            {
+              label: 'Until the end of this session',
+              click: () => {
+                scheduler.pauseForSession(new Date());
+                refreshTray();
+              },
+            },
+          ],
+        },
+    { type: 'separator' },
+    { label: 'Settings…', click: () => openSettings() },
+    { label: 'Show a test reminder', click: () => showReminder(sampleReminder('stand')) },
+    { type: 'separator' },
+    { label: 'Quit BreakBuddy', click: () => app.quit() },
+  ]);
+}
+
+function refreshTray() {
+  if (!tray || tray.isDestroyed()) return;
+  const lines = scheduler.status(new Date(), lastMode);
+  tray.setToolTip(`BreakBuddy: ${lines[0] || ''}`.slice(0, 120));
+  tray.setContextMenu(buildMenu());
+}
+
+function createTray() {
+  tray = new Tray(trayIcon());
+  tray.on('click', () => {
+    if (!isMac) tray.popUpContextMenu();
+  });
+  refreshTray();
+}
+
+// ----------------------------------------------------------------- settings
+
+function openSettings() {
+  if (settingsWin && !settingsWin.isDestroyed()) {
+    settingsWin.show();
+    settingsWin.focus();
+    return;
+  }
+  settingsWin = new BrowserWindow({
+    width: 760,
+    height: 860,
+    minWidth: 560,
+    minHeight: 500,
+    title: 'BreakBuddy Settings',
+    icon: isMac ? undefined : path.join(ASSETS, 'icon.png'),
+    autoHideMenuBar: true,
+    show: false,
+    webPreferences: {
+      preload: path.join(__dirname, 'preload.js'),
+      contextIsolation: true,
+      sandbox: true,
+      nodeIntegration: false,
+    },
+  });
+  settingsWin.removeMenu();
+  settingsWin.loadFile(path.join(__dirname, 'renderer', 'settings.html'));
+  settingsWin.once('ready-to-show', () => {
+    settingsWin.show();
+    if (isMac) app.focus({ steal: true });
+  });
+  settingsWin.on('closed', () => {
+    settingsWin = null;
+  });
+}
+
+function sampleReminder(kind) {
+  const c = store.data;
+  const samples = {
+    stand: { kind, title: 'Time to stand', lines: [`Raise the desk and stand for ${c.sitStand.standMin} minutes.`, 'Eyes too: look about 6 m (20 ft) away for 20 seconds.'], sticky: true },
+    move: { kind, title: `Move for ${c.sitStand.moveMin} minutes`, lines: ['Calves: 15 slow calf raises.', 'Then lower the desk and sit.'], sticky: false, countdownSec: c.sitStand.moveMin * 60 },
+    eyes: { kind, title: '20-20-20 eye break', lines: ['Look at something about 6 m (20 ft) away for 20 seconds.', 'Posture check: feet flat, knees about level with your hips.'], sticky: false, countdownSec: 20 },
+    long: { kind, title: `Long break: ${c.longBreak.durationMin} minutes`, lines: ['Leave the desk: walk (outside if you can), drink water, look far away.'], sticky: true, countdownSec: c.longBreak.durationMin * 60 },
+    meal: { kind, title: `${(c.meals[0] && c.meals[0].label) || 'Meal'} break`, lines: ['Step away from the desk for 30 minutes or more.'], sticky: true },
+  };
+  return { ...(samples[kind] || samples.stand), test: true };
+}
+
+ipcMain.handle('settings:get', () => ({
+  settings: store.data,
+  defaults: DEFAULTS,
+  platform: process.platform,
+  version: app.getVersion(),
+  isPackaged: app.isPackaged,
+  projectUrl: PROJECT_URL,
+}));
+
+ipcMain.handle('settings:save', (_e, next) => {
+  const saved = store.save({ ...next, firstRunDone: true });
+  scheduler.updateSettings(saved, new Date());
+  applyStartAtLogin(app, saved.startAtLogin);
+  lastMode = 'active';
+  tick();
+  return saved;
+});
+
+ipcMain.handle('reminder:test', (_e, kind) => {
+  showReminder(sampleReminder(String(kind)));
+  return true;
+});
+
+ipcMain.handle('link:open', (_e, url) => {
+  if (typeof url === 'string' && url.startsWith('https://')) shell.openExternal(url);
+});
+
+// --------------------------------------------------------------------- boot
+
+app.on('second-instance', () => openSettings());
+app.on('window-all-closed', (e) => e.preventDefault()); // keep running in the tray
+
+app.whenReady().then(() => {
+  if (isMac && app.dock) app.dock.hide();
+
+  store = new SettingsStore(app.getPath('userData'));
+  store.load();
+  scheduler = new Scheduler(store.data, new Date());
+  applyStartAtLogin(app, store.data.startAtLogin);
+
+  powerMonitor.on('lock-screen', () => {
+    lockedAt = Date.now();
+  });
+  powerMonitor.on('unlock-screen', () => {
+    lockedAt = null;
+    tick();
+  });
+  powerMonitor.on('resume', () => tick());
+
+  createTray();
+  tick();
+  timer = setInterval(tick, TICK_MS);
+
+  if (!store.data.firstRunDone && !SELFTEST) {
+    openSettings();
+    store.save({ ...store.data, firstRunDone: true });
+  }
+
+  if (SELFTEST) runSelfTest();
+});
+
+app.on('before-quit', () => {
+  if (timer) clearInterval(timer);
+});
+
+function runSelfTest() {
+  const fs = require('fs');
+  const report = { ok: false, steps: [] };
+  const step = (name, fn) => {
+    try {
+      fn();
+      report.steps.push({ name, ok: true });
+    } catch (err) {
+      report.steps.push({ name, ok: false, error: String(err && err.stack ? err.stack : err) });
+    }
+  };
+  step('tray', () => {
+    if (!tray) throw new Error('no tray');
+    buildMenu();
+  });
+  step('popup', () => showReminder(sampleReminder('move')));
+  step('settings', () => openSettings());
+  setTimeout(() => {
+    step('popup visible', () => {
+      if (!popupWin || !popupWin.isVisible()) throw new Error('popup not visible');
+    });
+    step('settings visible', () => {
+      if (!settingsWin || !settingsWin.isVisible()) throw new Error('settings not visible');
+    });
+    const shots = [];
+    settingsWin.webContents
+      .executeJavaScript(
+        `(() => { const el = document.querySelector('[data-path="sitStand.sitMin"]'); el.value = '25'; el.dispatchEvent(new Event('input')); window.scrollTo(0, document.body.scrollHeight); return true; })()`,
+      )
+      .then(() => new Promise((r) => setTimeout(r, 1200)))
+      .then(() => {
+        step('settings save applies', () => {
+          if (store.data.sitStand.sitMin !== 25) throw new Error(`sitMin is ${store.data.sitStand.sitMin}`);
+          if (scheduler.settings.sitStand.sitMin !== 25) throw new Error('scheduler not updated');
+        });
+      })
+      .then(() => settingsWin.webContents.capturePage().then((img) => shots.push(['settings-bottom', img])))
+      .catch((err) => report.steps.push({ name: 'settings interaction', ok: false, error: String(err) }))
+      .then(() => Promise.all([
+      popupWin.webContents.capturePage().then((img) => shots.push(['popup', img])),
+      settingsWin.webContents.capturePage().then((img) => shots.push(['settings', img])),
+    ]))
+      .catch((err) => report.steps.push({ name: 'capture', ok: false, error: String(err) }))
+      .finally(() => {
+        for (const [name, img] of shots) fs.writeFileSync(path.join(SELFTEST, `${name}.png`), img.toPNG());
+        report.status = scheduler.status(new Date(), lastMode);
+        report.ok = report.steps.every((s) => s.ok);
+        fs.writeFileSync(path.join(SELFTEST, 'report.json'), JSON.stringify(report, null, 2));
+        app.exit(report.ok ? 0 : 1);
+      });
+  }, 4000);
+}
