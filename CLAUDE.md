@@ -1,0 +1,62 @@
+# BreakBuddy: notes for Claude
+
+Cross-platform (Windows / macOS / Linux) tray app that reminds people to take breaks during long desk days,
+with first-class support for sit-stand desks. Electron, plain JavaScript (CommonJS), no frontend framework.
+Intended to be published as an open-source (MIT) app on GitHub. Background and history: `docs/chat-archive.md`.
+
+## Commands
+
+```bash
+npm install
+npm start                 # run the app (Linux as root: npx electron --no-sandbox .)
+npm test                  # node:test unit tests (scheduler + settings), must stay green
+npm run icons             # regenerate icons from scripts/make_icons.py (Python + Pillow)
+npm run dist:mac          # build .dmg on a Mac; dist:win / dist:linux on those systems
+```
+
+Headless smoke test (used in CI on Linux): `BREAKBUDDY_SELFTEST=/tmp/bbtest xvfb-run -a npx electron --no-sandbox --disable-gpu .`
+It opens the tray, a pop-up and the settings window, edits a setting through the UI, writes `report.json`
+and screenshots into that folder, then exits 0/1.
+
+## Layout
+
+- `src/scheduler.js`: **all timing logic**, pure (no Electron, no timers). `tick(now, idleSeconds)` returns the reminders to show.
+  Sit -> stand -> move cycle, 20-20-20 eye breaks (merged into the stand reminder when they coincide, deferred if a cycle
+  reminder is <= 3 min away), long breaks, meals (once per working session, 30-min window), end-of-day nudge, working
+  hours incl. overnight shifts (a shift belongs to the day it started), idle/sleep gaps reset timers, pause / pause for
+  session / snooze. Test anything here in `test/scheduler.test.js` with simulated time.
+- `src/settings.js`: defaults, `normalize()` (merges, clamps, rejects junk; always run user input through it), and
+  `SettingsStore` (atomic write to `settings.json` in Electron's userData folder).
+- `src/main.js`: Electron main process: tray + menu (rebuilt every 15 s tick), pop-up window queue, system notifications,
+  idle via `powerMonitor.getSystemIdleTime()` plus lock-screen events, IPC handlers, first-run opens settings, self-test.
+- `src/autostart.js`: start at login (`setLoginItemSettings` on Windows/macOS, `~/.config/autostart/*.desktop` on Linux).
+- `src/preload.js`: the only bridge to renderers (`window.bb`), contextIsolation + sandbox on.
+- `src/renderer/`: `settings.*` (auto-saves on change, 400 ms debounce) and `popup.*` (countdown, Done, Snooze, chime via Web Audio).
+- `src/content.js`: stretch suggestions and posture tips (rotated in order).
+- `.github/workflows/`: `ci.yml` (tests on 3 OSes + Linux smoke test), `release.yml` (tag `v*` -> build all installers -> draft release).
+
+## Conventions
+
+- Keep scheduler logic pure and covered by tests; Electron code stays thin.
+- Renderer code never uses innerHTML with data; use textContent. Keep the CSP meta tags.
+- No network access and no telemetry: everything stays on the user's machine. This is a selling point.
+- Settings schema changes: add the default in `DEFAULTS`, handle it in `normalize()`, add a control in
+  `settings.html`/`settings.js` (bind with `data-path="section.key"`), add a test.
+- `appId` is `io.github.breakbuddy` (also used as the Windows AppUserModelID in main.js; keep them in sync).
+
+## Status (v1.0.0, Dec 2026)
+
+Done: everything above; 17 unit tests passing; smoke test passing on Linux.
+Verified only in a Linux virtual display so far. **Not yet run on real Windows or macOS.** First job on a Mac:
+`npm install && npm start`, check the menu bar icon (template image), pop-up placement, notifications permission,
+and `npm run dist:mac`.
+
+## Open items / ideas
+
+- Replace the `OWNER` placeholder (package.json `homepage`, `src/main.js` PROJECT_URL) with the real GitHub username.
+- Code signing: Windows certificate and Apple Developer ID + notarization (secrets go in `release.yml`) to remove
+  SmartScreen / Gatekeeper warnings.
+- Auto-update (electron-updater against GitHub Releases).
+- Stats history / weekly summary; editable stretch list; hydration reminder; global shortcut to pause;
+  multi-monitor pop-up placement (currently primary display); localization.
+- GNOME needs the AppIndicator extension for tray icons; consider documenting a fallback.
