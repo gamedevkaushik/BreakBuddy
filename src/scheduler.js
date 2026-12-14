@@ -32,6 +32,23 @@ function isWorkingTime(settings, now) {
   return (wh.days.includes(day) && t >= s) || (wh.days.includes(prev) && t < e);
 }
 
+/** The calendar day a working session belongs to; an overnight shift belongs to the day it started. */
+function shiftDayKey(settings, now) {
+  const wh = settings.workHours;
+  const d = new Date(now.getTime());
+  if (wh.enabled) {
+    const s = parseHM(wh.start);
+    const e = parseHM(wh.end);
+    const prev = (now.getDay() + 6) % 7;
+    if (s > e && minuteOfDay(now) < e && wh.days.includes(prev)) d.setDate(d.getDate() - 1);
+  }
+  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+}
+
+function sameJSON(a, b) {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
 function fmtMin(m) {
   const v = Math.max(0, Math.ceil(m));
   if (v >= 60) return `${Math.floor(v / 60)}h ${String(v % 60).padStart(2, '0')}m`;
@@ -53,6 +70,7 @@ class Scheduler {
       awaySince: null,
       snoozed: [],
       shiftId: 0,
+      shiftKey: null,
       mealsShown: new Set(),
       wrapShown: false,
       stretchIdx: 0,
@@ -65,9 +83,19 @@ class Scheduler {
     return { activeMin: 0, stand: 0, move: 0, eyes: 0, long: 0, meal: 0, away: 0 };
   }
 
+  /** Apply new settings. Only the timers whose own settings changed restart. */
   updateSettings(settings, now = new Date()) {
+    const prev = this.settings;
+    const st = this.state;
     this.settings = settings;
-    this.reset(now, true);
+    if (!sameJSON(prev.sitStand, settings.sitStand)) {
+      st.phase = 'sit';
+      st.phaseStart = now;
+    }
+    if (!sameJSON(prev.eyes, settings.eyes)) st.lastEye = now;
+    if (prev.longBreak.enabled !== settings.longBreak.enabled || prev.longBreak.everyMin !== settings.longBreak.everyMin) {
+      st.lastLong = now;
+    }
   }
 
   reset(now, includeLong = false) {
@@ -78,14 +106,14 @@ class Scheduler {
     if (includeLong) st.lastLong = now;
   }
 
-  newShift(now) {
+  newShift(now, resetTimers = true) {
     const st = this.state;
     st.shiftId += 1;
     st.mealsShown = new Set();
     st.wrapShown = false;
     st.pausedForSession = false;
     st.stats = Scheduler.emptyStats();
-    this.reset(now, true);
+    if (resetTimers) this.reset(now, true);
   }
 
   pause(until, now = new Date()) {
@@ -144,10 +172,16 @@ class Scheduler {
       st.snoozed = [];
       return { reminders: out, mode: 'off-hours' };
     }
+    // A new day starts after off-hours, or at the day boundary when there are none
+    // (working hours off, or all-day on consecutive days).
+    const key = shiftDayKey(cfg, now);
     if (st.offHours) {
       st.offHours = false;
-      this.newShift(now);
+      this.newShift(now, true);
+    } else if (st.shiftKey !== null && st.shiftKey !== key) {
+      this.newShift(now, false);
     }
+    st.shiftKey = key;
 
     if (this.isPaused()) return { reminders: out, mode: 'paused' };
 
@@ -322,4 +356,4 @@ class Scheduler {
   }
 }
 
-module.exports = { Scheduler, isWorkingTime, fmtMin, parseHM };
+module.exports = { Scheduler, isWorkingTime, shiftDayKey, fmtMin, parseHM };
