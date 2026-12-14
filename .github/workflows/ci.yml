@@ -5,8 +5,14 @@ on:
     branches: [main]
   pull_request:
 
+# A new push to a pull request replaces its older runs.
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   test:
+    timeout-minutes: 20
     strategy:
       fail-fast: false
       matrix:
@@ -22,7 +28,11 @@ jobs:
       - run: npm test
       - name: Smoke test (Linux, virtual display)
         if: runner.os == 'Linux'
+        env:
+          BREAKBUDDY_SELFTEST: /tmp/bbtest
         run: |
           mkdir -p /tmp/bbtest
-          BREAKBUDDY_SELFTEST=/tmp/bbtest xvfb-run -a npx electron --no-sandbox --disable-gpu .
-          cat /tmp/bbtest/report.json
+          code=0
+          timeout 180 xvfb-run -a npx electron --no-sandbox --disable-gpu . || code=$?
+          cat /tmp/bbtest/report.json || echo "no report (exit $code)"
+          exit $code

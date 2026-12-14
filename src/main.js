@@ -479,6 +479,15 @@ app.on('before-quit', () => {
 });
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Screenshot a window into shots. Hidden windows are skipped: on Linux, capturePage() of a hidden
+ * window never settles, which used to hang the CI smoke test. Gives up after 5 s either way.
+ */
+function capture(win, name, shots) {
+  if (!win || win.isDestroyed() || !win.isVisible()) return Promise.resolve();
+  return Promise.race([win.webContents.capturePage().then((img) => shots.push([name, img])), wait(5000)]);
+}
 const menuLabels = () => buildMenu().items.map((i) => i.label).filter(Boolean);
 
 // What each setup should do when its cycle reminder comes up, and how to say "I didn't".
@@ -510,7 +519,7 @@ function selfTestSetup(t, step, shots) {
         if (!currentReminder.keepGoing) throw new Error('no keep-going offer');
         if (!popupWin.isVisible()) throw new Error('pop-up hidden');
       });
-      return popupWin.webContents.capturePage().then((img) => shots.push([`popup-${t.setup}`, img]));
+      return capture(popupWin, `popup-${t.setup}`, shots);
     })
     .then(() => {
       const labels = menuLabels();
@@ -529,6 +538,22 @@ function selfTestSetup(t, step, shots) {
 function runSelfTest() {
   const fs = require('fs');
   const report = { ok: false, steps: [] };
+  let finished = false;
+  const finish = (shots) => {
+    if (finished) return;
+    finished = true;
+    for (const [name, img] of shots) fs.writeFileSync(path.join(SELFTEST, `${name}.png`), img.toPNG());
+    report.status = scheduler.status(new Date(), lastMode);
+    report.ok = report.steps.every((s) => s.ok);
+    fs.writeFileSync(path.join(SELFTEST, 'report.json'), JSON.stringify(report, null, 2));
+    app.exit(report.ok ? 0 : 1);
+  };
+  const shots = [];
+  // Never hang: whatever is still pending after 90 s fails the test.
+  setTimeout(() => {
+    report.steps.push({ name: 'finished within 90 s', ok: false, error: 'self-test timed out' });
+    finish(shots);
+  }, 90000).unref();
   const step = (name, fn) => {
     try {
       fn();
@@ -550,10 +575,11 @@ function runSelfTest() {
     step('settings visible', () => {
       if (!settingsWin || !settingsWin.isVisible()) throw new Error('settings not visible');
     });
-    const shots = [];
-    settingsWin.webContents
-      .executeJavaScript(
-        `(() => { const el = document.querySelector('[data-path="sitStand.sitMin"]'); el.value = '25'; el.dispatchEvent(new Event('input')); window.scrollTo(0, document.body.scrollHeight); return true; })()`,
+    capture(popupWin, 'popup', shots)
+      .then(() =>
+        settingsWin.webContents.executeJavaScript(
+          `(() => { const el = document.querySelector('[data-path="sitStand.sitMin"]'); el.value = '25'; el.dispatchEvent(new Event('input')); window.scrollTo(0, document.body.scrollHeight); return true; })()`,
+        ),
       )
       .then(() => new Promise((r) => setTimeout(r, 1200)))
       .then(() => {
@@ -562,7 +588,7 @@ function runSelfTest() {
           if (scheduler.settings.sitStand.sitMin !== 25) throw new Error('scheduler not updated');
         });
       })
-      .then(() => settingsWin.webContents.capturePage().then((img) => shots.push(['settings-bottom', img])))
+      .then(() => capture(settingsWin, 'settings-bottom', shots))
       .then(() =>
         settingsWin.webContents.executeJavaScript(
           `(() => { const r = document.querySelector('input[name="setup"][value="home"]'); r.checked = true; r.dispatchEvent(new Event('change')); window.scrollTo(0, 0); return true; })()`,
@@ -576,20 +602,11 @@ function runSelfTest() {
           if (!buildMenu().items.some((i) => i.label === 'I just moved')) throw new Error('tray has no "I just moved"');
         });
       })
-      .then(() => settingsWin.webContents.capturePage().then((img) => shots.push(['settings-top-home', img])))
+      .then(() => capture(settingsWin, 'settings-top-home', shots))
       .then(() => SELFTEST_SETUPS.reduce((p, t) => p.then(() => selfTestSetup(t, step, shots)), Promise.resolve()))
       .catch((err) => report.steps.push({ name: 'settings interaction', ok: false, error: String(err) }))
-      .then(() => Promise.all([
-      popupWin.webContents.capturePage().then((img) => shots.push(['popup', img])),
-      settingsWin.webContents.capturePage().then((img) => shots.push(['settings', img])),
-    ]))
+      .then(() => capture(settingsWin, 'settings', shots))
       .catch((err) => report.steps.push({ name: 'capture', ok: false, error: String(err) }))
-      .finally(() => {
-        for (const [name, img] of shots) fs.writeFileSync(path.join(SELFTEST, `${name}.png`), img.toPNG());
-        report.status = scheduler.status(new Date(), lastMode);
-        report.ok = report.steps.every((s) => s.ok);
-        fs.writeFileSync(path.join(SELFTEST, 'report.json'), JSON.stringify(report, null, 2));
-        app.exit(report.ok ? 0 : 1);
-      });
+      .finally(() => finish(shots));
   }, 4000);
 }
