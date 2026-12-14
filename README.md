@@ -19,9 +19,13 @@ Runs quietly in the system tray (menu bar on macOS) on **Windows, macOS and Linu
 - **Pop-up reminders** with a countdown, Done and Snooze (they still show in Do Not Disturb), or system notifications, or both
 - **Pause** for 30 min / 1 h / 2 h / the rest of the session from the tray menu
 - **Start at sign-in**
-- Everything stays on your computer: no account, no network access, no tracking
+- **Update check**: once a day BreakBuddy looks for a newer release on GitHub and tells you; you choose when to download it
+- Everything stays on your computer: no account, no tracking, no telemetry. The only network request is that update
+  check, which asks GitHub for the list of releases, sends nothing about you, and can be turned off (Settings → General)
 
-All of it is configurable in the **Settings** window (tray icon → Settings…).
+All of it is configurable in the **Settings** window (tray icon → Settings…), in five tabs:
+**Setup** (your desk and movement cycle), **Schedule** (working hours, stepping away, end of day),
+**Breaks** (eyes, long breaks, meals), **Reminders** (pop-up or notification, chime) and **General** (start at sign-in, updates).
 
 ## Install
 
@@ -41,8 +45,10 @@ Click (Windows/Linux) or open (macOS) the tray icon to see what's coming next an
 
 - **I just took a break**: restart all timers
 - **Pause / Resume reminders**
+- **Working at**: switch your setup
 - **Settings…**
 - **Show a test reminder**
+- **Check for updates** (and **Update available** when there is one)
 - **Quit**
 
 ## Development
@@ -63,7 +69,8 @@ Code layout:
 
 - `src/scheduler.js`: all reminder timing logic, pure and unit-tested
 - `src/settings.js`: settings defaults, validation and storage (`settings.json` in the app's user-data folder)
-- `src/main.js`: Electron main process (tray, pop-ups, notifications, idle detection)
+- `src/updates.js`: update-check rules (version order, which release to offer), unit-tested
+- `src/main.js`: Electron main process (tray, pop-ups, notifications, idle detection, the update request)
 - `src/renderer/`: the settings page and the pop-up
 
 ## Releasing

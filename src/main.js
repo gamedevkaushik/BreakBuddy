@@ -9,6 +9,7 @@ const {
   Tray,
   ipcMain,
   nativeImage,
+  net,
   powerMonitor,
   screen,
   shell,
@@ -19,6 +20,7 @@ const { movesFor, tipsFor } = require('./content');
 const { SettingsStore, DEFAULTS } = require('./settings');
 const { applyStartAtLogin } = require('./autostart');
 const { enqueue, slot } = require('./popupQueue');
+const { RELEASES_API, RELEASES_PAGE, DAY_MS, newerRelease, safeReleaseUrl, checkDue } = require('./updates');
 
 const TICK_MS = 15 * 1000;
 const PROJECT_URL = 'https://github.com/gamedevkaushik/BreakBuddy';
@@ -38,6 +40,7 @@ if (process.platform === 'win32') app.setAppUserModelId('io.github.breakbuddy');
 
 let store;
 let scheduler;
+let firstRun = false;
 let tray = null;
 let settingsWin = null;
 let popupWin = null;
@@ -60,12 +63,73 @@ function idleSeconds() {
 }
 
 function tick() {
+  if (!SELFTEST && checkDue(store.data.updates.autoCheck, lastUpdateAttempt, Date.now())) checkForUpdates(false);
   const now = new Date();
   const { reminders, mode } = scheduler.tick(now, idleSeconds());
   lastMode = mode;
   for (const r of reminders) showReminder(r);
   refreshTray();
 }
+
+// ------------------------------------------------------------------ updates
+
+// state: idle | checking | current | available | error
+let update = { state: 'idle', latest: null, checkedAt: null };
+let lastUpdateAttempt = 0;
+let notifiedVersion = null;
+
+function updateState() {
+  return { ...update, current: app.getVersion() };
+}
+
+function setUpdate(next) {
+  update = { ...update, ...next };
+  if (settingsWin && !settingsWin.isDestroyed()) settingsWin.webContents.send('updates:state', updateState());
+  refreshTray();
+}
+
+/** Apply a release list from GitHub (also used by the self-test, which never goes online). */
+function applyReleases(releases, manual) {
+  const latest = newerRelease(releases, app.getVersion());
+  setUpdate({ state: latest ? 'available' : 'current', latest, checkedAt: Date.now() });
+  // An automatic check tells you once per version; a manual one already shows it in Settings.
+  if (latest && !manual && notifiedVersion !== latest.version && Notification.isSupported()) {
+    notifiedVersion = latest.version;
+    const n = new Notification({
+      title: `BreakBuddy ${latest.version} is available`,
+      body: `You have ${app.getVersion()}. Click to open the download page.`,
+      icon: isMac ? undefined : path.join(ASSETS, 'icon.png'),
+    });
+    n.on('click', () => openUpdatePage());
+    n.show();
+  }
+}
+
+/** Ask GitHub for the release list. Only this request leaves the machine; it carries nothing about the user. */
+async function checkForUpdates(manual) {
+  if (update.state === 'checking') return updateState();
+  lastUpdateAttempt = Date.now();
+  setUpdate({ state: 'checking' });
+  try {
+    const res = await net.fetch(RELEASES_API, {
+      headers: { Accept: 'application/vnd.github+json', 'User-Agent': `BreakBuddy/${app.getVersion()}` },
+      cache: 'no-store',
+    });
+    if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
+    applyReleases(await res.json(), manual);
+  } catch (err) {
+    console.warn('Update check failed:', err && err.message);
+    setUpdate({ state: 'error' });
+  }
+  return updateState();
+}
+
+function openUpdatePage() {
+  shell.openExternal(update.latest ? safeReleaseUrl(update.latest.url) : RELEASES_PAGE);
+}
+
+ipcMain.handle('updates:check', () => checkForUpdates(true));
+ipcMain.handle('updates:open', () => openUpdatePage());
 
 function showReminder(reminder) {
   const style = store.data.reminders.style;
@@ -284,6 +348,9 @@ function buildMenu() {
   return Menu.buildFromTemplate([
     ...lines.map((label) => ({ label, enabled: false })),
     { type: 'separator' },
+    ...(update.state === 'available'
+      ? [{ label: `Update available: ${update.latest.version}…`, click: () => openUpdatePage() }, { type: 'separator' }]
+      : []),
     { label: `Today: ${fmtMin(s.activeMin)} active, ${todayMoves(s)}, ${breaks} breaks`, enabled: false },
     { type: 'separator' },
     ...postureItems(),
@@ -329,6 +396,14 @@ function buildMenu() {
     },
     { label: 'Settings…', click: () => openSettings() },
     { label: 'Show a test reminder', click: () => showReminder(sampleReminder('stand')) },
+    {
+      label: update.state === 'checking' ? 'Checking for updates…' : 'Check for updates',
+      enabled: update.state !== 'checking',
+      click: () => {
+        openSettings('general');
+        checkForUpdates(true);
+      },
+    },
     { type: 'separator' },
     { label: 'Quit BreakBuddy', click: () => app.quit() },
   ]);
@@ -351,15 +426,17 @@ function createTray() {
 
 // ----------------------------------------------------------------- settings
 
-function openSettings() {
+/** Open Settings, optionally on a tab (setup, schedule, breaks, reminders, general). */
+function openSettings(tab) {
   if (settingsWin && !settingsWin.isDestroyed()) {
+    if (tab) settingsWin.webContents.send('settings:tab', tab);
     settingsWin.show();
     settingsWin.focus();
     return;
   }
   settingsWin = new BrowserWindow({
     width: 760,
-    height: 860,
+    height: 760,
     minWidth: 560,
     minHeight: 500,
     title: 'BreakBuddy Settings',
@@ -374,7 +451,7 @@ function openSettings() {
     },
   });
   settingsWin.removeMenu();
-  settingsWin.loadFile(path.join(__dirname, 'renderer', 'settings.html'));
+  settingsWin.loadFile(path.join(__dirname, 'renderer', 'settings.html'), tab ? { query: { tab } } : undefined);
   settingsWin.once('ready-to-show', () => {
     settingsWin.show();
     if (isMac) app.focus({ steal: true });
@@ -413,6 +490,8 @@ function sampleReminder(kind) {
 
 ipcMain.handle('settings:get', () => ({
   settings: store.data,
+  updates: updateState(),
+  firstRun,
   defaults: DEFAULTS,
   platform: process.platform,
   version: app.getVersion(),
@@ -466,7 +545,11 @@ app.whenReady().then(() => {
   tick();
   timer = setInterval(tick, TICK_MS);
 
+  // First automatic update check a minute after start, then daily.
+  lastUpdateAttempt = Date.now() - DAY_MS + 60 * 1000;
+
   if (!store.data.firstRunDone && !SELFTEST) {
+    firstRun = true;
     openSettings();
     store.save({ ...store.data, firstRunDone: true });
   }
@@ -535,6 +618,43 @@ function selfTestSetup(t, step, shots) {
     });
 }
 
+const SELFTEST_TABS = ['setup', 'schedule', 'breaks', 'reminders', 'general'];
+
+/** Click a Settings tab: only its panel shows. */
+function selfTestTab(tab, step, shots) {
+  return settingsWin.webContents
+    .executeJavaScript(
+      `(() => { document.querySelector('[data-tab="${tab}"]').click();
+        return [...document.querySelectorAll('[role="tabpanel"]')].filter((p) => !p.hidden).map((p) => p.id); })()`,
+    )
+    .then((shown) => {
+      step(`tab ${tab}`, () => {
+        if (shown.length !== 1 || shown[0] !== `panel-${tab}`) throw new Error(`showing ${JSON.stringify(shown)}`);
+      });
+      return wait(300).then(() => capture(settingsWin, `settings-${tab}`, shots));
+    });
+}
+
+/** A newer release shows in the tray and Settings. Uses a made-up release list: the self-test never goes online. */
+function selfTestUpdate(step, shots) {
+  applyReleases([{ tag_name: 'v9.9.9', html_url: `${RELEASES_PAGE}/tag/v9.9.9`, name: 'v9.9.9', draft: false, prerelease: false }], true);
+  return wait(400)
+    .then(() => settingsWin.webContents.executeJavaScript(`[document.getElementById('updateStatus').textContent, document.getElementById('getUpdate').hidden]`))
+    .then(([text, hidden]) => {
+      step('update shows', () => {
+        if (!menuLabels().includes('Update available: 9.9.9…')) throw new Error('not in the tray');
+        if (!/9\.9\.9 is available/.test(text) || hidden) throw new Error(`settings says "${text}"`);
+      });
+      return capture(settingsWin, 'settings-update', shots);
+    })
+    .then(() => {
+      applyReleases([], true);
+      step('up to date shows', () => {
+        if (menuLabels().some((l) => l.startsWith('Update available'))) throw new Error('tray still offers an update');
+      });
+    });
+}
+
 function runSelfTest() {
   const fs = require('fs');
   const report = { ok: false, steps: [] };
@@ -562,6 +682,9 @@ function runSelfTest() {
       report.steps.push({ name, ok: false, error: String(err && err.stack ? err.stack : err) });
     }
   };
+  // Reminders must be active whenever CI happens to run: no working-hours limit in the self-test's own settings.
+  scheduler.updateSettings(store.save({ ...store.data, workHours: { ...store.data.workHours, enabled: false } }), new Date());
+  tick();
   step('tray', () => {
     if (!tray) throw new Error('no tray');
     buildMenu();
@@ -604,6 +727,8 @@ function runSelfTest() {
       })
       .then(() => capture(settingsWin, 'settings-top-home', shots))
       .then(() => SELFTEST_SETUPS.reduce((p, t) => p.then(() => selfTestSetup(t, step, shots)), Promise.resolve()))
+      .then(() => SELFTEST_TABS.reduce((p, tab) => p.then(() => selfTestTab(tab, step, shots)), Promise.resolve()))
+      .then(() => selfTestUpdate(step, shots))
       .catch((err) => report.steps.push({ name: 'settings interaction', ok: false, error: String(err) }))
       .then(() => capture(settingsWin, 'settings', shots))
       .catch((err) => report.steps.push({ name: 'capture', ok: false, error: String(err) }))

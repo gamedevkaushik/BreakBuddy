@@ -16,173 +16,203 @@
     <span id="saved" class="saved" aria-live="polite"></span>
   </header>
 
+  <nav class="tabs" role="tablist" aria-label="Settings sections">
+    <button type="button" role="tab" id="tab-setup" data-tab="setup" aria-controls="panel-setup" aria-selected="false" tabindex="-1">Setup</button>
+    <button type="button" role="tab" id="tab-schedule" data-tab="schedule" aria-controls="panel-schedule" aria-selected="false" tabindex="-1">Schedule</button>
+    <button type="button" role="tab" id="tab-breaks" data-tab="breaks" aria-controls="panel-breaks" aria-selected="false" tabindex="-1">Breaks</button>
+    <button type="button" role="tab" id="tab-reminders" data-tab="reminders" aria-controls="panel-reminders" aria-selected="false" tabindex="-1">Reminders</button>
+    <button type="button" role="tab" id="tab-general" data-tab="general" aria-controls="panel-general" aria-selected="false" tabindex="-1">General</button>
+  </nav>
+
   <main>
-    <section class="card">
-      <div class="head"><h2>Your setup</h2></div>
-      <p class="hint">Where do you usually work? This sets the movement cycle, the wording and which movements and tips you get.
-        You can switch any time from the tray menu (<b>Working at</b>); each setup keeps its own times.</p>
-      <div class="choices" role="radiogroup" aria-label="Your setup">
-        <label class="choice"><input type="radio" name="setup" value="sitStand" data-path="setup" />
-          <span><b>Sit-stand desk</b><small>Alternate sitting and standing, with a short move in between.</small></span></label>
-        <label class="choice"><input type="radio" name="setup" value="sitOnly" data-path="setup" />
-          <span><b>Sitting desk</b><small>Get up and move regularly to break up long sitting.</small></span></label>
-        <label class="choice"><input type="radio" name="setup" value="standOnly" data-path="setup" />
-          <span><b>Standing desk, no chair</b><small>Rest your legs regularly: sit, perch or walk, with leg-relief movements.</small></span></label>
-        <label class="choice"><input type="radio" name="setup" value="home" data-path="setup" />
-          <span><b>Home: sofa, bed or any chair</b><small>Get up often and change position, with movements and tips that counter slumping.</small></span></label>
-      </div>
-    </section>
+    <div class="panel" role="tabpanel" id="panel-setup" aria-labelledby="tab-setup" hidden>
+      <section class="card">
+        <div class="head"><h2>Your setup</h2></div>
+        <p class="hint">Where do you usually work? This sets the movement cycle, the wording and which movements and tips you get.
+          You can switch any time from the tray menu (<b>Working at</b>); each setup keeps its own times.</p>
+        <div class="choices" role="radiogroup" aria-label="Your setup">
+          <label class="choice"><input type="radio" name="setup" value="sitStand" data-path="setup" />
+            <span><b>Sit-stand desk</b><small>Alternate sitting and standing, with a short move in between.</small></span></label>
+          <label class="choice"><input type="radio" name="setup" value="sitOnly" data-path="setup" />
+            <span><b>Sitting desk</b><small>Get up and move regularly to break up long sitting.</small></span></label>
+          <label class="choice"><input type="radio" name="setup" value="standOnly" data-path="setup" />
+            <span><b>Standing desk, no chair</b><small>Rest your legs regularly: sit, perch or walk, with leg-relief movements.</small></span></label>
+          <label class="choice"><input type="radio" name="setup" value="home" data-path="setup" />
+            <span><b>Home: sofa, bed or any chair</b><small>Get up often and change position, with movements and tips that counter slumping.</small></span></label>
+        </div>
+      </section>
 
-    <section class="card">
-      <div class="head">
-        <h2>Working hours</h2>
-        <label class="switch"><input type="checkbox" data-path="workHours.enabled" /><span></span></label>
-      </div>
-      <p class="hint">Reminders only run during these hours. Turn off to get reminders at any time.</p>
-      <div class="dep" data-dep="workHours.enabled">
-        <div class="days" id="days" role="group" aria-label="Working days"></div>
+      <section class="card">
+        <div class="head">
+          <h2>Movement cycle</h2>
+          <label class="switch"><input type="checkbox" data-path="sitStand.enabled" /><span></span></label>
+        </div>
+        <div data-setup="sitStand">
+        <p class="hint">For a height-adjustable desk. Cornell's ergonomics guidance suggests roughly 20 sitting, 8 standing, 2 moving.</p>
+        <div class="dep row" data-dep="sitStand.enabled">
+          <label>Sit <span class="num"><input type="number" min="5" max="120" data-path="sitStand.sitMin" /> min</span></label>
+          <label>Stand <span class="num"><input type="number" min="1" max="60" data-path="sitStand.standMin" /> min</span></label>
+          <label>Move <span class="num"><input type="number" min="1" max="15" data-path="sitStand.moveMin" /> min</span></label>
+        </div>
+        <p class="hint dep" data-dep="sitStand.enabled" id="cycleHint"></p>
+        <div class="dep row" data-dep="sitStand.enabled">
+          <label>Keep going adds <span class="num"><input type="number" min="5" max="30" data-path="sitStand.continueMin" /> min</span></label>
+          <label>Max sitting <span class="num"><input type="number" min="10" max="240" data-path="sitStand.maxSitMin" /> min</span></label>
+          <label>Max standing <span class="num"><input type="number" min="5" max="120" data-path="sitStand.maxStandMin" /> min</span></label>
+        </div>
+        </div>
+        <div data-setup="sitOnly">
+          <p class="hint">For a regular desk: stand up and move for a few minutes after each stretch of sitting.</p>
+          <div class="dep row" data-dep="sitStand.enabled">
+            <label>Sitting <span class="num"><input type="number" min="10" max="120" data-path="cycles.sitOnly.workMin" /> min</span></label>
+            <label>then move <span class="num"><input type="number" min="1" max="15" data-path="cycles.sitOnly.breakMin" /> min</span></label>
+          </div>
+          <div class="dep row" data-dep="sitStand.enabled">
+            <label>Keep going adds <span class="num"><input type="number" min="5" max="30" data-path="cycles.sitOnly.continueMin" /> min</span></label>
+            <label>Max sitting <span class="num"><input type="number" min="10" max="240" data-path="cycles.sitOnly.maxMin" /> min</span></label>
+          </div>
+        </div>
+        <div data-setup="standOnly">
+          <p class="hint">For a standing desk without a chair: rest your legs regularly. Long static standing strains legs, feet and back too.</p>
+          <div class="dep row" data-dep="sitStand.enabled">
+            <label>Standing <span class="num"><input type="number" min="10" max="120" data-path="cycles.standOnly.workMin" /> min</span></label>
+            <label>then rest <span class="num"><input type="number" min="1" max="15" data-path="cycles.standOnly.breakMin" /> min</span></label>
+          </div>
+          <div class="dep row" data-dep="sitStand.enabled">
+            <label>Keep going adds <span class="num"><input type="number" min="5" max="30" data-path="cycles.standOnly.continueMin" /> min</span></label>
+            <label>Max standing <span class="num"><input type="number" min="10" max="240" data-path="cycles.standOnly.maxMin" /> min</span></label>
+          </div>
+        </div>
+        <div data-setup="home">
+          <p class="hint">For a sofa, bed or any chair: these positions slump the back and neck sooner, so breaks come more often.</p>
+          <div class="dep row" data-dep="sitStand.enabled">
+            <label>Sitting <span class="num"><input type="number" min="10" max="120" data-path="cycles.home.workMin" /> min</span></label>
+            <label>then move <span class="num"><input type="number" min="1" max="15" data-path="cycles.home.breakMin" /> min</span></label>
+          </div>
+          <div class="dep row" data-dep="sitStand.enabled">
+            <label>Keep going adds <span class="num"><input type="number" min="5" max="30" data-path="cycles.home.continueMin" /> min</span></label>
+            <label>Max sitting <span class="num"><input type="number" min="10" max="240" data-path="cycles.home.maxMin" /> min</span></label>
+          </div>
+        </div>
+        <div class="dep row" data-dep="sitStand.enabled">
+          <label>After a correction, remind me no sooner than <span class="num"><input type="number" min="1" max="30" data-path="sitStand.graceMin" /> min</span></label>
+        </div>
+        <p class="hint dep" data-dep="sitStand.enabled">Comfortable where you are? Use <b>Keep going</b> on a reminder, up to the max time.
+          Didn't follow a reminder? Correct it in the tray menu (<b>Sitting / Standing</b>, or <b>I didn't move</b>): BreakBuddy counts from when you really changed position.</p>
+      </section>
+    </div>
+
+    <div class="panel" role="tabpanel" id="panel-schedule" aria-labelledby="tab-schedule" hidden>
+      <section class="card">
+        <div class="head">
+          <h2>Working hours</h2>
+          <label class="switch"><input type="checkbox" data-path="workHours.enabled" /><span></span></label>
+        </div>
+        <p class="hint">Reminders only run during these hours. Turn off to get reminders at any time.</p>
+        <div class="dep" data-dep="workHours.enabled">
+          <div class="days" id="days" role="group" aria-label="Working days"></div>
+          <div class="row">
+            <label>Start <input type="time" data-path="workHours.start" /></label>
+            <label>End <input type="time" data-path="workHours.end" /></label>
+          </div>
+          <p class="hint" id="shiftHint"></p>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="head"><h2>When you step away</h2></div>
+        <p class="hint">No keyboard or mouse use (or a locked screen) counts as a break, and timers restart when you return.</p>
         <div class="row">
-          <label>Start <input type="time" data-path="workHours.start" /></label>
-          <label>End <input type="time" data-path="workHours.end" /></label>
+          <label>Counts as a break after <span class="num"><input type="number" min="1" max="60" data-path="idle.resetMin" /> min</span></label>
+          <label>Counts as a long break after <span class="num"><input type="number" min="1" max="120" data-path="idle.longBreakMin" /> min</span></label>
         </div>
-        <p class="hint" id="shiftHint"></p>
-      </div>
-    </section>
+      </section>
 
-    <section class="card">
-      <div class="head">
-        <h2>Movement cycle</h2>
-        <label class="switch"><input type="checkbox" data-path="sitStand.enabled" /><span></span></label>
-      </div>
-      <div data-setup="sitStand">
-      <p class="hint">For a height-adjustable desk. Cornell's ergonomics guidance suggests roughly 20 sitting, 8 standing, 2 moving.</p>
-      <div class="dep row" data-dep="sitStand.enabled">
-        <label>Sit <span class="num"><input type="number" min="5" max="120" data-path="sitStand.sitMin" /> min</span></label>
-        <label>Stand <span class="num"><input type="number" min="1" max="60" data-path="sitStand.standMin" /> min</span></label>
-        <label>Move <span class="num"><input type="number" min="1" max="15" data-path="sitStand.moveMin" /> min</span></label>
-      </div>
-      <p class="hint dep" data-dep="sitStand.enabled" id="cycleHint"></p>
-      <div class="dep row" data-dep="sitStand.enabled">
-        <label>Keep going adds <span class="num"><input type="number" min="5" max="30" data-path="sitStand.continueMin" /> min</span></label>
-        <label>Max sitting <span class="num"><input type="number" min="10" max="240" data-path="sitStand.maxSitMin" /> min</span></label>
-        <label>Max standing <span class="num"><input type="number" min="5" max="120" data-path="sitStand.maxStandMin" /> min</span></label>
-      </div>
-      </div>
-      <div data-setup="sitOnly">
-        <p class="hint">For a regular desk: stand up and move for a few minutes after each stretch of sitting.</p>
-        <div class="dep row" data-dep="sitStand.enabled">
-          <label>Sitting <span class="num"><input type="number" min="10" max="120" data-path="cycles.sitOnly.workMin" /> min</span></label>
-          <label>then move <span class="num"><input type="number" min="1" max="15" data-path="cycles.sitOnly.breakMin" /> min</span></label>
+      <section class="card">
+        <div class="head">
+          <h2>End-of-day nudge</h2>
+          <label class="switch"><input type="checkbox" data-path="workdayNudge.enabled" /><span></span></label>
         </div>
-        <div class="dep row" data-dep="sitStand.enabled">
-          <label>Keep going adds <span class="num"><input type="number" min="5" max="30" data-path="cycles.sitOnly.continueMin" /> min</span></label>
-          <label>Max sitting <span class="num"><input type="number" min="10" max="240" data-path="cycles.sitOnly.maxMin" /> min</span></label>
+        <div class="dep row" data-dep="workdayNudge.enabled">
+          <label>After <span class="num"><input type="number" min="1" max="16" data-path="workdayNudge.hours" /> hours</span> of active desk time</label>
         </div>
-      </div>
-      <div data-setup="standOnly">
-        <p class="hint">For a standing desk without a chair: rest your legs regularly. Long static standing strains legs, feet and back too.</p>
-        <div class="dep row" data-dep="sitStand.enabled">
-          <label>Standing <span class="num"><input type="number" min="10" max="120" data-path="cycles.standOnly.workMin" /> min</span></label>
-          <label>then rest <span class="num"><input type="number" min="1" max="15" data-path="cycles.standOnly.breakMin" /> min</span></label>
+      </section>
+    </div>
+
+    <div class="panel" role="tabpanel" id="panel-breaks" aria-labelledby="tab-breaks" hidden>
+      <section class="card">
+        <div class="head">
+          <h2>Eye breaks (20-20-20)</h2>
+          <label class="switch"><input type="checkbox" data-path="eyes.enabled" /><span></span></label>
         </div>
-        <div class="dep row" data-dep="sitStand.enabled">
-          <label>Keep going adds <span class="num"><input type="number" min="5" max="30" data-path="cycles.standOnly.continueMin" /> min</span></label>
-          <label>Max standing <span class="num"><input type="number" min="10" max="240" data-path="cycles.standOnly.maxMin" /> min</span></label>
+        <p class="hint">Look about 6 m (20 ft) away for 20 seconds. Folded into the stand reminder when they line up.</p>
+        <div class="dep row" data-dep="eyes.enabled">
+          <label>Every <span class="num"><input type="number" min="5" max="120" data-path="eyes.everyMin" /> min</span></label>
         </div>
-      </div>
-      <div data-setup="home">
-        <p class="hint">For a sofa, bed or any chair: these positions slump the back and neck sooner, so breaks come more often.</p>
-        <div class="dep row" data-dep="sitStand.enabled">
-          <label>Sitting <span class="num"><input type="number" min="10" max="120" data-path="cycles.home.workMin" /> min</span></label>
-          <label>then move <span class="num"><input type="number" min="1" max="15" data-path="cycles.home.breakMin" /> min</span></label>
+      </section>
+
+      <section class="card">
+        <div class="head">
+          <h2>Long breaks</h2>
+          <label class="switch"><input type="checkbox" data-path="longBreak.enabled" /><span></span></label>
         </div>
-        <div class="dep row" data-dep="sitStand.enabled">
-          <label>Keep going adds <span class="num"><input type="number" min="5" max="30" data-path="cycles.home.continueMin" /> min</span></label>
-          <label>Max sitting <span class="num"><input type="number" min="10" max="240" data-path="cycles.home.maxMin" /> min</span></label>
+        <p class="hint">A proper break away from the desk.</p>
+        <div class="dep row" data-dep="longBreak.enabled">
+          <label>Every <span class="num"><input type="number" min="30" max="480" data-path="longBreak.everyMin" /> min</span></label>
+          <label>For <span class="num"><input type="number" min="1" max="60" data-path="longBreak.durationMin" /> min</span></label>
         </div>
-      </div>
-      <div class="dep row" data-dep="sitStand.enabled">
-        <label>After a correction, remind me no sooner than <span class="num"><input type="number" min="1" max="30" data-path="sitStand.graceMin" /> min</span></label>
-      </div>
-      <p class="hint dep" data-dep="sitStand.enabled">Comfortable where you are? Use <b>Keep going</b> on a reminder, up to the max time.
-        Didn't follow a reminder? Correct it in the tray menu (<b>Sitting / Standing</b>, or <b>I didn't move</b>): BreakBuddy counts from when you really changed position.</p>
-    </section>
+      </section>
 
-    <section class="card">
-      <div class="head">
-        <h2>Eye breaks (20-20-20)</h2>
-        <label class="switch"><input type="checkbox" data-path="eyes.enabled" /><span></span></label>
-      </div>
-      <p class="hint">Look about 6 m (20 ft) away for 20 seconds. Folded into the stand reminder when they line up.</p>
-      <div class="dep row" data-dep="eyes.enabled">
-        <label>Every <span class="num"><input type="number" min="5" max="120" data-path="eyes.everyMin" /> min</span></label>
-      </div>
-    </section>
+      <section class="card">
+        <div class="head"><h2>Meal breaks</h2></div>
+        <p class="hint">A reminder at each time, once per working session.</p>
+        <div id="meals" class="meals"></div>
+        <button type="button" id="addMeal" class="ghost">+ Add meal</button>
+      </section>
+    </div>
 
-    <section class="card">
-      <div class="head">
-        <h2>Long breaks</h2>
-        <label class="switch"><input type="checkbox" data-path="longBreak.enabled" /><span></span></label>
-      </div>
-      <p class="hint">A proper break away from the desk.</p>
-      <div class="dep row" data-dep="longBreak.enabled">
-        <label>Every <span class="num"><input type="number" min="30" max="480" data-path="longBreak.everyMin" /> min</span></label>
-        <label>For <span class="num"><input type="number" min="1" max="60" data-path="longBreak.durationMin" /> min</span></label>
-      </div>
-    </section>
+    <div class="panel" role="tabpanel" id="panel-reminders" aria-labelledby="tab-reminders" hidden>
+      <section class="card">
+        <div class="head"><h2>How reminders appear</h2></div>
+        <div class="choices" role="radiogroup" aria-label="Reminder style">
+          <label class="choice"><input type="radio" name="style" value="popup" data-path="reminders.style" />
+            <span><b>Pop-up window</b><small>Corner card with a countdown, Done and Snooze. Shows even in Do Not Disturb.</small></span></label>
+          <label class="choice"><input type="radio" name="style" value="notification" data-path="reminders.style" />
+            <span><b>System notification</b><small>Uses your OS notifications. Hidden by Do Not Disturb / Focus.</small></span></label>
+          <label class="choice"><input type="radio" name="style" value="both" data-path="reminders.style" />
+            <span><b>Both</b><small>Pop-up plus notification.</small></span></label>
+        </div>
+        <label class="inline"><input type="checkbox" data-path="reminders.sound" /> Play a soft chime</label>
+        <div class="tests">
+          <span>Try one:</span>
+          <button type="button" class="ghost" data-test="stand">Stand</button>
+          <button type="button" class="ghost" data-test="move">Move</button>
+          <button type="button" class="ghost" data-test="eyes">Eyes</button>
+          <button type="button" class="ghost" data-test="long">Long break</button>
+          <button type="button" class="ghost" data-test="meal">Meal</button>
+        </div>
+      </section>
+    </div>
 
-    <section class="card">
-      <div class="head"><h2>Meal breaks</h2></div>
-      <p class="hint">A reminder at each time, once per working session.</p>
-      <div id="meals" class="meals"></div>
-      <button type="button" id="addMeal" class="ghost">+ Add meal</button>
-    </section>
+    <div class="panel" role="tabpanel" id="panel-general" aria-labelledby="tab-general" hidden>
+      <section class="card">
+        <div class="head"><h2>Start up</h2></div>
+        <label class="inline"><input type="checkbox" data-path="startAtLogin" /> Start BreakBuddy when I sign in</label>
+        <p class="hint" id="devHint" hidden>Start-at-login only applies to the installed app.</p>
+      </section>
 
-    <section class="card">
-      <div class="head"><h2>When you step away</h2></div>
-      <p class="hint">No keyboard or mouse use (or a locked screen) counts as a break, and timers restart when you return.</p>
-      <div class="row">
-        <label>Counts as a break after <span class="num"><input type="number" min="1" max="60" data-path="idle.resetMin" /> min</span></label>
-        <label>Counts as a long break after <span class="num"><input type="number" min="1" max="120" data-path="idle.longBreakMin" /> min</span></label>
-      </div>
-    </section>
-
-    <section class="card">
-      <div class="head">
-        <h2>End-of-day nudge</h2>
-        <label class="switch"><input type="checkbox" data-path="workdayNudge.enabled" /><span></span></label>
-      </div>
-      <div class="dep row" data-dep="workdayNudge.enabled">
-        <label>After <span class="num"><input type="number" min="1" max="16" data-path="workdayNudge.hours" /> hours</span> of active desk time</label>
-      </div>
-    </section>
-
-    <section class="card">
-      <div class="head"><h2>How reminders appear</h2></div>
-      <div class="choices" role="radiogroup" aria-label="Reminder style">
-        <label class="choice"><input type="radio" name="style" value="popup" data-path="reminders.style" />
-          <span><b>Pop-up window</b><small>Corner card with a countdown, Done and Snooze. Shows even in Do Not Disturb.</small></span></label>
-        <label class="choice"><input type="radio" name="style" value="notification" data-path="reminders.style" />
-          <span><b>System notification</b><small>Uses your OS notifications. Hidden by Do Not Disturb / Focus.</small></span></label>
-        <label class="choice"><input type="radio" name="style" value="both" data-path="reminders.style" />
-          <span><b>Both</b><small>Pop-up plus notification.</small></span></label>
-      </div>
-      <label class="inline"><input type="checkbox" data-path="reminders.sound" /> Play a soft chime</label>
-      <div class="tests">
-        <span>Try one:</span>
-        <button type="button" class="ghost" data-test="stand">Stand</button>
-        <button type="button" class="ghost" data-test="move">Move</button>
-        <button type="button" class="ghost" data-test="eyes">Eyes</button>
-        <button type="button" class="ghost" data-test="long">Long break</button>
-        <button type="button" class="ghost" data-test="meal">Meal</button>
-      </div>
-    </section>
-
-    <section class="card">
-      <div class="head"><h2>General</h2></div>
-      <label class="inline"><input type="checkbox" data-path="startAtLogin" /> Start BreakBuddy when I sign in</label>
-      <p class="hint" id="devHint" hidden>Start-at-login only applies to the installed app.</p>
-    </section>
+      <section class="card">
+        <div class="head"><h2>Updates</h2></div>
+        <label class="inline"><input type="checkbox" data-path="updates.autoCheck" /> Check for updates once a day</label>
+        <p class="hint">BreakBuddy asks GitHub for its list of releases. Nothing about you or your breaks is sent,
+          and nothing is installed by itself: when there's a new version, you choose when to download it.</p>
+        <div class="row update-row">
+          <button type="button" class="ghost" id="checkNow">Check now</button>
+          <span id="updateStatus" class="status" aria-live="polite"></span>
+          <button type="button" class="primary" id="getUpdate" hidden>Download</button>
+        </div>
+      </section>
+    </div>
   </main>
 
   <footer class="bottom">
