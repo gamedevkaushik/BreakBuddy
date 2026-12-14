@@ -6,6 +6,9 @@
   "main": "src/main.js",
   "author": "BreakBuddy contributors",
   "license": "MIT",
+  "engines": {
+    "node": ">=22 <26"
+  },
   "homepage": "https://github.com/gamedevkaushik/BreakBuddy",
   "repository": { "type": "git", "url": "https://github.com/gamedevkaushik/BreakBuddy.git" },
   "bugs": "https://github.com/gamedevkaushik/BreakBuddy/issues",

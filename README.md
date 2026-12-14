@@ -42,7 +42,9 @@ Click (Windows/Linux) or open (macOS) the tray icon to see what's coming next an
 
 ## Development
 
-Requires Node.js 22+.
+Requires Node.js 22 or 24. Node 26 doesn't work yet: Electron's installer fails to unpack it
+(`Electron failed to install correctly` on `npm start`). If npm says it skipped Electron's install script,
+run `npm install-scripts approve electron` and then `npm install` again.
 
 ```bash
 npm install

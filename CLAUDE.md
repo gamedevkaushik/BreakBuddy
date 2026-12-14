@@ -54,9 +54,15 @@ and screenshots into that folder, then exits 0/1.
 ## Status (v1.0.0, Dec 2026)
 
 Done: everything above; 37 unit tests passing; smoke test passing on Linux.
-Verified only in a Linux virtual display so far. **Not yet run on real Windows or macOS.** First job on a Mac:
-`npm install && npm start`, check the menu bar icon (template image), pop-up placement, notifications permission,
-and `npm run dist:mac`.
+**macOS:** runs from source (`npm start`, Apple silicon, Dec 2026) and the tests pass there. Not yet checked on a Mac:
+the packaged build (`npm run dist:mac`), the notifications permission, start at sign-in.
+**Windows:** not yet run on a real machine (only CI unit tests).
+
+Node: use 22 or 24 (`engines` in package.json). On Node 26, Electron's postinstall stops after extracting the first
+file of its zip without an error, leaving `node_modules/electron/dist` empty ("Electron failed to install correctly").
+Fix: use Node 22/24, or unzip `~/Library/Caches/electron/*/electron-v*.zip` into that `dist` with `ditto -x -k` and
+write `Electron.app/Contents/MacOS/Electron` to `node_modules/electron/path.txt`. Newer npm also skips install
+scripts it hasn't approved (`npm install-scripts approve electron`).
 
 ## Open items / ideas
 
