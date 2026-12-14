@@ -192,6 +192,38 @@
           <button type="button" class="ghost" data-test="meal">Meal</button>
         </div>
       </section>
+
+      <section class="card">
+        <div class="head">
+          <h2>Full-screen breaks</h2>
+          <label class="switch"><input type="checkbox" data-path="fullScreen.enabled" /><span></span></label>
+        </div>
+        <p class="hint">Take over the whole screen, on every display, for the breaks you choose, so they're hard to ignore.</p>
+        <div class="dep" data-dep="fullScreen.enabled">
+          <div class="row">
+            <span class="muted">Use it for</span>
+            <label class="inline"><input type="checkbox" data-path="fullScreen.kinds.cycle" /> Movement breaks</label>
+            <label class="inline"><input type="checkbox" data-path="fullScreen.kinds.long" /> Long breaks</label>
+            <label class="inline"><input type="checkbox" data-path="fullScreen.kinds.eyes" /> Eye breaks</label>
+            <label class="inline"><input type="checkbox" data-path="fullScreen.kinds.meal" /> Meal breaks</label>
+          </div>
+          <div class="choices" role="radiogroup" aria-label="Full-screen mode">
+            <label class="choice"><input type="radio" name="fsmode" value="cover" data-path="fullScreen.mode" />
+              <span><b>Cover the screen</b><small>Stays on top of everything until you respond.</small></span></label>
+            <label class="choice"><input type="radio" name="fsmode" value="lock" data-path="fullScreen.mode" />
+              <span><b>Lock until the timer ends</b><small>Comes straight back if you switch away, and no Done or Snooze until the break is over.</small></span></label>
+          </div>
+          <div class="row" id="earlyExits">
+            <label class="inline"><input type="checkbox" data-path="fullScreen.showDone" /> Show <b>Done</b> to finish early</label>
+            <label class="inline"><input type="checkbox" data-path="fullScreen.showSnooze" /> Show <b>Snooze</b> and <b>Keep going</b></label>
+          </div>
+          <p class="hint" id="fsHint"></p>
+        </div>
+        <p class="hint">Hidden buttons appear when the timer ends; reminders without a timer (stand, meals) always show Done.
+          In an emergency there's always a way out: hold <b>Emergency? Hold to skip</b>, or the Esc key, for 3 seconds.
+          Quitting BreakBuddy also ends a break.</p>
+        <div class="tests"><button type="button" class="ghost" data-test="fullscreen">Try full screen (15 s)</button></div>
+      </section>
     </div>
 
     <div class="panel" role="tabpanel" id="panel-general" aria-labelledby="tab-general" hidden>

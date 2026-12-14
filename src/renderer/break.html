@@ -1,0 +1,49 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:" />
+  <title>BreakBuddy break</title>
+  <link rel="stylesheet" href="break.css" />
+</head>
+<body>
+  <div id="screen" class="screen" data-kind="move">
+    <header class="top">
+      <img src="../../assets/icon.png" alt="" class="logo" />
+      <span class="brand">BreakBuddy</span>
+      <span id="clock" class="clock"></span>
+    </header>
+
+    <main class="center">
+      <p id="label" class="label">Movement break</p>
+      <h1 id="title">Move</h1>
+
+      <div class="ring" id="ring" hidden>
+        <svg viewBox="0 0 120 120" aria-hidden="true">
+          <circle class="track" cx="60" cy="60" r="54" />
+          <circle class="progress" id="progress" cx="60" cy="60" r="54" />
+        </svg>
+        <span id="left" class="left" role="timer" aria-live="off">0:00</span>
+      </div>
+
+      <ul id="lines" class="lines"></ul>
+      <p id="why" class="why"></p>
+      <p id="note" class="note" aria-live="polite"></p>
+
+      <div class="actions" id="actions">
+        <button id="keep" class="ghost" type="button" hidden>Keep going</button>
+        <button id="snooze" class="ghost" type="button" hidden>Snooze 5 min</button>
+        <button id="done" class="primary" type="button" hidden>Done</button>
+      </div>
+    </main>
+
+    <footer class="bottom">
+      <button id="emergency" class="emergency" type="button" hidden>
+        <span class="fillbar" id="emergencyFill"></span>
+        <span class="text">Emergency? Hold to skip</span>
+      </button>
+    </footer>
+  </div>
+  <script src="break.js"></script>
+</body>
+</html>

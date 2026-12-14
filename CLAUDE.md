@@ -17,7 +17,8 @@ npm run dist:mac          # build .dmg on a Mac; dist:win / dist:linux on those 
 Headless smoke test (used in CI on Linux): `BREAKBUDDY_SELFTEST=/tmp/bbtest xvfb-run -a npx electron --no-sandbox --disable-gpu .`
 It opens the tray, a pop-up and the settings window, edits a setting and switches the setup through the UI, then for each
 setup switches from the tray, shows its cycle reminder in the real pop-up and undoes it from the tray, clicks every
-Settings tab, and feeds a made-up release list to the update check (it never goes online). It writes `report.json`
+Settings tab, runs a full-screen break in cover mode (left with the real emergency hold) and in lock mode (can't be
+closed, unlocks when its timer ends), and feeds a made-up release list to the update check (it never goes online). It writes `report.json`
 and screenshots into that folder, then exits 0/1 (fails itself after 90 s). It keeps its settings in `<folder>/userdata`,
 never the real install's, with working hours off so it passes at any time of day. Only screenshot visible windows:
 on Linux `capturePage()` of a hidden window never settles.
@@ -42,13 +43,20 @@ on Linux `capturePage()` of a hidden window never settles.
   idle via `powerMonitor.getSystemIdleTime()` plus lock-screen events, IPC handlers, first-run opens settings, self-test.
 - `src/popupQueue.js`: pure pop-up queue rules: a newer reminder replaces an older one of the same kind
   (stand/move share a slot), so ignored pop-ups never pile up. Tested in `test/popupQueue.test.js`.
+- `src/presentation.js`: how a reminder is shown, pure: `presentation(reminder, settings)` -> pop-up / notification, or
+  full screen (`settings.fullScreen`: opt-in per kind group cycle/eyes/long/meal, mode `cover` or `lock`, `showDone` /
+  `showSnooze`). Lock only applies to reminders with a timer; Done always shows once there is nothing to wait for; the
+  emergency exit (hold 3 s) shows whenever Done is hidden and must never be removed; "Try one" samples lock for 15 s max.
+  main.js `showFullScreen` opens one window per display (`renderer/break.*`, buttons on the display with the mouse),
+  always on top at screen-saver level; lock mode refocuses on blur until the timer ends; window close is ignored, quitting
+  the app always ends a break (don't block quit: it would block shutdown). Tested in `test/presentation.test.js`.
 - `src/updates.js`: update check rules, pure: `compareVersions` (semver), `newerRelease(releases, current)` (pre-releases
   only while the app is 0.x or itself a pre-release), `safeReleaseUrl` (only this repo's release pages open). main.js fetches
   `RELEASES_API` with `net.fetch` once a day (`updates.autoCheck`, default on) or on "Check now"; notify only, never downloads.
   Tested in `test/updates.test.js`.
 - `src/autostart.js`: start at login (`setLoginItemSettings` on Windows/macOS, `~/.config/autostart/*.desktop` on Linux).
 - `src/preload.js`: the only bridge to renderers (`window.bb`), contextIsolation + sandbox on.
-- `src/renderer/`: `settings.*` (auto-saves on change, 400 ms debounce; five tabs: setup, schedule, breaks, reminders, general;
+- `src/renderer/`: `break.*` (full-screen break: timer ring, movement, why it matters, hold-to-skip), `settings.*` (auto-saves on change, 400 ms debounce; five tabs: setup, schedule, breaks, reminders, general;
   last tab kept in localStorage, `openSettings(tab)` opens on a given one) and `popup.*` (countdown, Done, Snooze, chime via Web Audio).
 - `src/content.js`: movement and tip library, each item tagged with the setups it suits (`movesFor(setup)`,
   `tipsFor(setup)`); rotated with a stride so the same body area doesn't repeat back to back. Standing-desk
@@ -65,11 +73,11 @@ on Linux `capturePage()` of a hidden window never settles.
   `settings.html`/`settings.js` (bind with `data-path="section.key"`), add a test.
 - `appId` is `io.github.breakbuddy` (also used as the Windows AppUserModelID in main.js; keep them in sync).
 
-## Status (v0.1.0, Dec 2026)
+## Status (v0.2.0, Dec 2026)
 
 Pre-1.0: versions stay 0.x (GitHub pre-releases) until the owner decides it's ready for a public 1.0.
 
-Done: everything above; 53 unit tests passing; smoke test passing on Linux.
+Done: everything above; 59 unit tests passing; smoke test passing on Linux.
 **macOS:** runs from source (`npm start`, Apple silicon, Dec 2026) and the tests pass there. Not yet checked on a Mac:
 the packaged build (`npm run dist:mac`), the notifications permission, start at sign-in.
 **Windows:** not yet run on a real machine (only CI unit tests).

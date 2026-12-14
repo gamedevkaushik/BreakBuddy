@@ -14,6 +14,10 @@ contextBridge.exposeInMainWorld('bb', {
   onShowTab: (fn) => ipcRenderer.on('settings:tab', (_e, tab) => fn(tab)),
   onUpdateState: (fn) => ipcRenderer.on('updates:state', (_e, data) => fn(data)),
 
+  // full-screen break (done / snooze / keepGoing are shared with the pop-up)
+  onBreakShow: (fn) => ipcRenderer.on('break:show', (_e, data) => fn(data)),
+  breakSkip: () => ipcRenderer.send('break:skip'),
+
   // popup window
   onShow: (fn) => ipcRenderer.on('popup:show', (_e, data) => fn(data)),
   done: () => ipcRenderer.send('popup:done'),

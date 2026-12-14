@@ -1,0 +1,82 @@
+'use strict';
+
+/*
+ * How a reminder is shown: corner pop-up, system notification, or a full-screen break.
+ * Pure rules (no Electron), tested in test/presentation.test.js.
+ *
+ * Full-screen breaks are opt-in (settings.fullScreen):
+ * - mode 'cover': covers every display and stays on top until you respond. Done and Snooze can be hidden
+ *   (fullScreen.showDone / showSnooze) to make you wait for the timer.
+ * - mode 'lock': also takes the focus back if you switch away, and no Done or Snooze until the timer ends.
+ * Either way an emergency exit (hold for 3 s) is always there while early exits are hidden, and a reminder
+ * without a timer (stand, meal) always shows Done: there is nothing to wait for.
+ */
+
+/** Which full-screen switch a reminder kind belongs to. The end-of-day nudge is never full screen. */
+const GROUP = { stand: 'cycle', move: 'cycle', rest: 'cycle', eyes: 'eyes', long: 'long', meal: 'meal' };
+
+/** Longest timer a "Try one" sample may lock the screen for. */
+const TEST_MAX_SEC = 15;
+
+/** Hold the emergency exit this long to skip a break. */
+const EMERGENCY_HOLD_MS = 3000;
+
+/** Shown under the timer in a full-screen break: why this break matters. */
+const WHY = {
+  stand: 'Changing position through the day eases the load on your back and keeps you alert.',
+  move: 'A few minutes of movement every half hour helps your back, circulation and focus.',
+  rest: 'Standing still for a long time strains legs, feet and lower back. Take the weight off.',
+  eyes: 'Relaxing your focus on something far away eases eye strain from the screen.',
+  long: "Step away properly: walk, drink water, look outside. You'll come back sharper.",
+  meal: 'Eat away from the screen and give your eyes and mind a real pause.',
+};
+
+const LABEL = {
+  stand: 'Posture change',
+  move: 'Movement break',
+  rest: 'Leg rest',
+  eyes: 'Eye break',
+  long: 'Long break',
+  meal: 'Meal break',
+  wrap: 'End of day',
+};
+
+function presentation(reminder, settings) {
+  const fs = settings.fullScreen;
+  const style = settings.reminders.style;
+  const group = GROUP[reminder.kind];
+  const fullScreen = Boolean(group && (fs.enabled ? fs.kinds[group] : false)) || Boolean(reminder.test && reminder.forceFullScreen && group);
+
+  let countdownSec = Number(reminder.countdownSec) || 0;
+  if (fullScreen && reminder.test) countdownSec = Math.min(countdownSec, TEST_MAX_SEC);
+  const hasTimer = countdownSec > 0;
+
+  if (!fullScreen) {
+    return {
+      fullScreen: false,
+      popup: style === 'popup' || style === 'both',
+      notify: style === 'notification' || style === 'both',
+      countdownSec,
+    };
+  }
+
+  const lock = fs.mode === 'lock' && hasTimer;
+  // Early exits: what shows while the timer runs. Once it ends, Done always shows.
+  const showDone = !hasTimer || (!lock && fs.showDone);
+  const showSnooze = !lock && fs.showSnooze;
+  return {
+    fullScreen: true,
+    popup: false,
+    notify: false, // the screen is already covered
+    countdownSec,
+    lock,
+    showDone,
+    showSnooze,
+    showKeep: showSnooze && Boolean(reminder.keepGoing),
+    emergency: !showDone, // a way out whenever Done is hidden
+    label: LABEL[reminder.kind] || 'Break',
+    why: WHY[reminder.kind] || '',
+  };
+}
+
+module.exports = { GROUP, TEST_MAX_SEC, EMERGENCY_HOLD_MS, presentation };
