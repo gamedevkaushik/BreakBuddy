@@ -68,10 +68,11 @@ Code layout:
 
 ## Releasing
 
-Push a version tag and GitHub Actions builds Windows, macOS and Linux installers and attaches them to a draft release:
+Push a version tag and GitHub Actions builds Windows, macOS and Linux installers and attaches them to a draft release.
+Check the draft's installers, then publish it. Versions below 1.0 (`v0.x`) are marked as pre-releases.
 
 ```bash
-npm version 1.0.1
+npm version 0.2.0
 git push --follow-tags
 ```
 

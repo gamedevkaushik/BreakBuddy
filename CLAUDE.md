@@ -56,7 +56,9 @@ and screenshots into that folder, then exits 0/1. It keeps its settings in `<fol
   `settings.html`/`settings.js` (bind with `data-path="section.key"`), add a test.
 - `appId` is `io.github.breakbuddy` (also used as the Windows AppUserModelID in main.js; keep them in sync).
 
-## Status (v1.0.0, Dec 2026)
+## Status (v0.1.0, Dec 2026)
+
+Pre-1.0: versions stay 0.x (GitHub pre-releases) until the owner decides it's ready for a public 1.0.
 
 Done: everything above; 48 unit tests passing; smoke test passing on Linux.
 **macOS:** runs from source (`npm start`, Apple silicon, Dec 2026) and the tests pass there. Not yet checked on a Mac:
