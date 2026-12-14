@@ -24,11 +24,14 @@ and screenshots into that folder, then exits 0/1.
   Sit -> stand -> move cycle, 20-20-20 eye breaks (merged into the stand reminder when they coincide, deferred if a cycle
   reminder is <= 3 min away), long breaks, meals (once per working session, 30-min window), end-of-day nudge, working
   hours incl. overnight shifts (a shift belongs to the day it started), idle/sleep gaps reset timers, pause / pause for
-  session / snooze. Test anything here in `test/scheduler.test.js` with simulated time.
+  session / snooze. A new day (meals, nudge, totals) starts after off-hours, or at midnight when there are none.
+  Changing settings restarts only the timers whose own settings changed. Test anything here in `test/scheduler.test.js` with simulated time.
 - `src/settings.js`: defaults, `normalize()` (merges, clamps, rejects junk; always run user input through it), and
   `SettingsStore` (atomic write to `settings.json` in Electron's userData folder).
 - `src/main.js`: Electron main process: tray + menu (rebuilt every 15 s tick), pop-up window queue, system notifications,
   idle via `powerMonitor.getSystemIdleTime()` plus lock-screen events, IPC handlers, first-run opens settings, self-test.
+- `src/popupQueue.js`: pure pop-up queue rules: a newer reminder replaces an older one of the same kind
+  (stand/move share a slot), so ignored pop-ups never pile up. Tested in `test/popupQueue.test.js`.
 - `src/autostart.js`: start at login (`setLoginItemSettings` on Windows/macOS, `~/.config/autostart/*.desktop` on Linux).
 - `src/preload.js`: the only bridge to renderers (`window.bb`), contextIsolation + sandbox on.
 - `src/renderer/`: `settings.*` (auto-saves on change, 400 ms debounce) and `popup.*` (countdown, Done, Snooze, chime via Web Audio).
@@ -46,7 +49,7 @@ and screenshots into that folder, then exits 0/1.
 
 ## Status (v1.0.0, Dec 2026)
 
-Done: everything above; 17 unit tests passing; smoke test passing on Linux.
+Done: everything above; 28 unit tests passing; smoke test passing on Linux.
 Verified only in a Linux virtual display so far. **Not yet run on real Windows or macOS.** First job on a Mac:
 `npm install && npm start`, check the menu bar icon (template image), pop-up placement, notifications permission,
 and `npm run dist:mac`.

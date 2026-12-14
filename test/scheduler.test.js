@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { Scheduler, isWorkingTime } = require('../src/scheduler');
+const { Scheduler, isWorkingTime, shiftDayKey } = require('../src/scheduler');
 const { normalize } = require('../src/settings');
 
 // Wed 2026-12-02 15:00 local
@@ -150,4 +150,51 @@ test('status lines', () => {
   const s = new Scheduler(cfg(), START);
   run(s, 0, 5);
   assert.deepEqual(s.status(at(5)), ['Stand in 15m', 'Eye break in 15m', 'Long break in 2h 25m']);
+});
+
+test('changing an unrelated setting keeps the timers running', () => {
+  const s = new Scheduler(cfg({ longBreak: { enabled: false } }), START);
+  run(s, 0, 15);
+  s.updateSettings(cfg({ longBreak: { enabled: false }, reminders: { style: 'both', sound: false } }), at(15));
+  const ev = run(s, 15.5, 21);
+  assert.deepEqual(ev.map((e) => `${e.m}:${e.kind}`), ['20:stand']);
+});
+
+test('changing the sit-stand timing restarts only that cycle', () => {
+  const s = new Scheduler(cfg({ longBreak: { enabled: false }, eyes: { enabled: false } }), START);
+  run(s, 0, 15);
+  s.updateSettings(cfg({ longBreak: { enabled: false }, eyes: { enabled: false }, sitStand: { enabled: true, sitMin: 25, standMin: 8, moveMin: 2 } }), at(15));
+  const ev = run(s, 15.5, 41);
+  assert.deepEqual(ev.map((e) => `${e.m}:${e.kind}`), ['40:stand']);
+});
+
+test('shift day key: overnight tail belongs to the start day', () => {
+  const c = cfg();
+  assert.equal(shiftDayKey(c, new Date(2026, 11, 2, 23, 0)), '2026-12-2');
+  assert.equal(shiftDayKey(c, new Date(2026, 11, 3, 0, 15)), '2026-12-2');
+  assert.equal(shiftDayKey(cfg({ workHours: { enabled: false } }), new Date(2026, 11, 3, 0, 15)), '2026-12-3');
+});
+
+test('overnight shift stays one session across midnight', () => {
+  const s = new Scheduler(cfg(), START);
+  run(s, 0, 569); // 15:00 -> 00:29
+  assert.equal(s.state.shiftId, 0);
+});
+
+function onlyMeals(over) {
+  return cfg({ sitStand: { enabled: false }, eyes: { enabled: false }, longBreak: { enabled: false }, workdayNudge: { enabled: false }, ...over });
+}
+
+test('meals repeat every day when working hours are off', () => {
+  const s = new Scheduler(onlyMeals({ workHours: { enabled: false } }), START);
+  const ev = run(s, 0, 1440 + 300); // to 20:00 next day
+  assert.deepEqual(ev.map((e) => `${e.m}:${e.kind}`), ['240:meal', '1680:meal']);
+  assert.equal(s.state.shiftId, 1);
+  assert.equal(s.state.stats.meal, 1); // totals restarted at midnight
+});
+
+test('meals repeat every day for all-day working hours on consecutive days', () => {
+  const s = new Scheduler(onlyMeals({ workHours: { enabled: true, days: [0, 1, 2, 3, 4, 5, 6], start: '00:00', end: '00:00' } }), START);
+  const ev = run(s, 0, 1440 + 300);
+  assert.deepEqual(ev.map((e) => `${e.m}:${e.kind}`), ['240:meal', '1680:meal']);
 });

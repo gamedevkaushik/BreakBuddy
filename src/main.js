@@ -17,6 +17,7 @@ const {
 const { Scheduler, fmtMin } = require('./scheduler');
 const { SettingsStore, DEFAULTS } = require('./settings');
 const { applyStartAtLogin } = require('./autostart');
+const { enqueue } = require('./popupQueue');
 
 const TICK_MS = 15 * 1000;
 const PROJECT_URL = 'https://github.com/gamedevkaushik/BreakBuddy';
@@ -67,8 +68,14 @@ function showReminder(reminder) {
   const style = store.data.reminders.style;
   if (style === 'notification' || style === 'both') showNotification(reminder);
   if (style === 'popup' || style === 'both') {
-    popupQueue.push(reminder);
-    if (!currentReminder) nextPopup();
+    const next = enqueue(popupQueue, currentReminder, reminder);
+    popupQueue = next.queue;
+    if (next.replaceCurrent) {
+      currentReminder = reminder;
+      if (popupReady && popupWin && !popupWin.isDestroyed()) sendToPopup(reminder);
+    } else if (!currentReminder) {
+      nextPopup();
+    }
   }
 }
 
