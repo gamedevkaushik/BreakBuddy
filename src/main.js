@@ -17,7 +17,7 @@ const {
 const { Scheduler, fmtMin } = require('./scheduler');
 const { SettingsStore, DEFAULTS } = require('./settings');
 const { applyStartAtLogin } = require('./autostart');
-const { enqueue } = require('./popupQueue');
+const { enqueue, slot } = require('./popupQueue');
 
 const TICK_MS = 15 * 1000;
 const PROJECT_URL = 'https://github.com/gamedevkaushik/BreakBuddy';
@@ -163,6 +163,11 @@ ipcMain.on('popup:snooze', (_e, minutes) => {
   }
   nextPopup();
 });
+ipcMain.on('popup:keep', () => {
+  if (currentReminder) scheduler.continueFrom(currentReminder, new Date());
+  nextPopup();
+  refreshTray();
+});
 ipcMain.on('popup:resize', (_e, height) => placePopup(Number(height) || 200));
 
 // --------------------------------------------------------------------- tray
@@ -174,6 +179,40 @@ function trayIcon() {
     return img;
   }
   return nativeImage.createFromPath(path.join(ASSETS, 'tray.png'));
+}
+
+/** Close stand/move pop-ups that no longer match what the user is doing. */
+function dropCyclePopups() {
+  popupQueue = popupQueue.filter((r) => slot(r) !== 'cycle');
+  if (currentReminder && slot(currentReminder) === 'cycle') nextPopup();
+}
+
+function correctPosture(posture) {
+  if (scheduler.setPosture(posture, new Date())) dropCyclePopups();
+  refreshTray();
+}
+
+function postureItems() {
+  const posture = scheduler.posture();
+  if (!posture || lastMode !== 'active') return [];
+  const mins = fmtMin(scheduler.postureMinutes(new Date()));
+  const items = [
+    { label: posture === 'sit' ? `Sitting · ${mins}` : 'Sitting', type: 'radio', checked: posture === 'sit', click: () => correctPosture('sit') },
+    { label: posture === 'stand' ? `Standing · ${mins}` : 'Standing', type: 'radio', checked: posture === 'stand', click: () => correctPosture('stand') },
+  ];
+  if (posture === 'move') items.unshift({ label: `Moving · ${mins}`, enabled: false });
+  const room = scheduler.keepGoingRoom(new Date());
+  if (posture !== 'move') {
+    items.push({
+      label: room > 0 ? `Keep ${posture === 'sit' ? 'sitting' : 'standing'} +${room} min` : `Max ${posture === 'sit' ? 'sitting' : 'standing'} time reached`,
+      enabled: room > 0,
+      click: () => {
+        if (scheduler.keepGoing(room, new Date())) dropCyclePopups();
+        refreshTray();
+      },
+    });
+  }
+  return [...items, { type: 'separator' }];
 }
 
 function pauseFor(minutes) {
@@ -191,6 +230,7 @@ function buildMenu() {
     { type: 'separator' },
     { label: `Today: ${fmtMin(s.activeMin)} active, ${s.stand} stands, ${breaks} breaks`, enabled: false },
     { type: 'separator' },
+    ...postureItems(),
     {
       label: 'I just took a break',
       click: () => {

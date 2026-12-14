@@ -4,6 +4,7 @@ Break reminders for long desk days, with first-class support for sit-stand desks
 Runs quietly in the system tray (menu bar on macOS) on **Windows, macOS and Linux**.
 
 - **Sit-stand cycle**: sit, stand, move (default 20 / 8 / 2 minutes), with a different stretch suggestion each time
+- **Keep going or correct it**: comfortable? *Keep sitting* / *Keep standing* adds 10 minutes (up to a limit you set). Didn't switch when reminded? Pick *Sitting* or *Standing* in the tray menu and the next reminder is based on when you really changed position
 - **20-20-20 eye breaks**: every 20 minutes look about 6 m (20 ft) away for 20 seconds
 - **Long breaks**: a 10-minute break away from the desk every 2.5 hours
 - **Meal breaks** at the times you choose
@@ -41,7 +42,9 @@ Click (Windows/Linux) or open (macOS) the tray icon to see what's coming next an
 
 ## Development
 
-Requires Node.js 22+.
+Requires Node.js 22 or 24. Node 26 doesn't work yet: Electron's installer fails to unpack it
+(`Electron failed to install correctly` on `npm start`). If npm says it skipped Electron's install script,
+run `npm install-scripts approve electron` and then `npm install` again.
 
 ```bash
 npm install

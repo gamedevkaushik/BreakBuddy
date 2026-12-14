@@ -7,7 +7,7 @@ const DEFAULTS = Object.freeze({
   version: 1,
   firstRunDone: false,
   workHours: { enabled: true, days: [1, 2, 3, 4, 5], start: '09:00', end: '18:00' },
-  sitStand: { enabled: true, sitMin: 20, standMin: 8, moveMin: 2 },
+  sitStand: { enabled: true, sitMin: 20, standMin: 8, moveMin: 2, continueMin: 10, graceMin: 5, maxSitMin: 60, maxStandMin: 45 },
   eyes: { enabled: true, everyMin: 20 },
   longBreak: { enabled: true, everyMin: 150, durationMin: 10 },
   meals: [{ time: '13:00', label: 'Lunch' }],
@@ -59,6 +59,19 @@ function normalize(input) {
     ? g('reminders').style
     : d.reminders.style;
 
+  const ss = g('sitStand');
+  const sitStand = {
+    enabled: bool(ss.enabled, d.sitStand.enabled),
+    sitMin: num(ss.sitMin, d.sitStand.sitMin, 5, 120),
+    standMin: num(ss.standMin, d.sitStand.standMin, 1, 60),
+    moveMin: num(ss.moveMin, d.sitStand.moveMin, 1, 15),
+    continueMin: num(ss.continueMin, d.sitStand.continueMin, 5, 30),
+    graceMin: num(ss.graceMin, d.sitStand.graceMin, 1, 30),
+  };
+  // The limits can never be shorter than the normal sit / stand time.
+  sitStand.maxSitMin = Math.max(sitStand.sitMin, num(ss.maxSitMin, d.sitStand.maxSitMin, 10, 240));
+  sitStand.maxStandMin = Math.max(sitStand.standMin, num(ss.maxStandMin, d.sitStand.maxStandMin, 5, 120));
+
   return {
     version: 1,
     firstRunDone: bool(i.firstRunDone, false),
@@ -68,12 +81,7 @@ function normalize(input) {
       start: time(wh.start, d.workHours.start),
       end: time(wh.end, d.workHours.end),
     },
-    sitStand: {
-      enabled: bool(g('sitStand').enabled, d.sitStand.enabled),
-      sitMin: num(g('sitStand').sitMin, d.sitStand.sitMin, 5, 120),
-      standMin: num(g('sitStand').standMin, d.sitStand.standMin, 1, 60),
-      moveMin: num(g('sitStand').moveMin, d.sitStand.moveMin, 1, 15),
-    },
+    sitStand,
     eyes: {
       enabled: bool(g('eyes').enabled, d.eyes.enabled),
       everyMin: num(g('eyes').everyMin, d.eyes.everyMin, 5, 120),

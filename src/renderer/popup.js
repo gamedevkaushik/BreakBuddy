@@ -51,6 +51,9 @@ function show({ reminder, sound }) {
     }),
   );
   $('done').textContent = 'Done';
+  const keep = reminder.keepGoing;
+  $('keep').hidden = !keep;
+  if (keep) $('keep').textContent = `Keep ${keep.posture === 'sit' ? 'sitting' : 'standing'} +${keep.minutes} min`;
 
   const total = Number(reminder.countdownSec) || 0;
   $('timer').hidden = total <= 0;
@@ -82,6 +85,10 @@ window.bb.onShow(show);
 $('done').addEventListener('click', () => {
   clearTimers();
   window.bb.done();
+});
+$('keep').addEventListener('click', () => {
+  clearTimers();
+  window.bb.keepGoing();
 });
 $('snooze').addEventListener('click', () => {
   clearTimers();

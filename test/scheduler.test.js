@@ -198,3 +198,96 @@ test('meals repeat every day for all-day working hours on consecutive days', () 
   const ev = run(s, 0, 1440 + 300);
   assert.deepEqual(ev.map((e) => `${e.m}:${e.kind}`), ['240:meal', '1680:meal']);
 });
+
+// ---- keep going and posture correction
+
+const noLong = (over = {}) => cfg({ longBreak: { enabled: false }, ...over });
+
+test('kept sitting through the stand reminder: counts from the real start, short grace', () => {
+  const s = new Scheduler(noLong(), START);
+  run(s, 0, 25); // stand reminder at 20, user stays seated
+  assert.equal(s.setPosture('sit', at(25)), true);
+  assert.equal(s.posture(), 'sit');
+  assert.equal(s.state.stats.stand, 0); // the stand that didn't happen is not counted
+  assert.equal(Math.round(s.postureMinutes(at(25))), 25);
+  const ev = run(s, 25.5, 31);
+  assert.deepEqual(ev.map((e) => `${e.m}:${e.kind}`), ['30:stand']); // 25 + 5 min grace
+  assert.equal(ev[0].lines[0], "You've been sitting for 30m.");
+});
+
+test('kept standing through the move reminder, even after the move ended', () => {
+  const s = new Scheduler(noLong(), START);
+  run(s, 0, 35); // stand 20, move 28, back to sit 30
+  assert.equal(s.setPosture('stand', at(35)), true);
+  assert.equal(s.state.stats.move, 0);
+  assert.equal(Math.round(s.postureMinutes(at(35))), 15); // standing since 20
+  const ev = run(s, 35.5, 41);
+  assert.deepEqual(ev.map((e) => `${e.m}:${e.kind}`), ['40:move']);
+});
+
+test('switching early starts the new posture now', () => {
+  const s = new Scheduler(noLong(), START);
+  run(s, 0, 10);
+  assert.equal(s.setPosture('stand', at(10)), true);
+  assert.equal(s.state.stats.stand, 1);
+  const ev = run(s, 10.5, 41);
+  assert.deepEqual(ev.map((e) => `${e.m}:${e.kind}`), ['18:move', '40:stand']);
+  assert.equal(s.setPosture('stand', at(41)), false); // the app already has you standing: nothing to do
+});
+
+test('keep sitting from the stand pop-up adds the offered minutes', () => {
+  const s = new Scheduler(noLong(), START);
+  const [stand] = run(s, 0, 20);
+  assert.deepEqual(stand.keepGoing, { posture: 'sit', minutes: 10 });
+  assert.equal(s.continueFrom(stand, at(20)), 10);
+  assert.equal(s.posture(), 'sit');
+  const ev = run(s, 20.5, 31);
+  assert.deepEqual(ev.map((e) => `${e.m}:${e.kind}`), ['30:stand']);
+});
+
+test('keep standing from the move pop-up', () => {
+  const s = new Scheduler(noLong(), START);
+  const ev = run(s, 0, 28);
+  const move = ev.find((e) => e.kind === 'move');
+  assert.deepEqual(move.keepGoing, { posture: 'stand', minutes: 10 });
+  assert.equal(s.continueFrom(move, at(28)), 10);
+  assert.equal(s.posture(), 'stand');
+  assert.deepEqual(run(s, 28.5, 39).map((e) => `${e.m}:${e.kind}`), ['38:move']);
+});
+
+test('keep going stops at the max sitting time', () => {
+  const s = new Scheduler(noLong({ sitStand: { maxSitMin: 30 } }), START);
+  const [first] = run(s, 0, 20);
+  assert.equal(s.continueFrom(first, at(20)), 10);
+  const [second] = run(s, 20.5, 30);
+  assert.equal(second.kind, 'stand');
+  assert.equal(second.keepGoing, null); // 30 min reached: no more "keep sitting"
+  s.setPosture('sit', at(31));
+  assert.equal(s.keepGoingRoom(at(31)), 0);
+  assert.equal(s.keepGoing(10, at(31)), 0);
+});
+
+test('keep going from the tray adds to the current posture', () => {
+  const s = new Scheduler(noLong(), START);
+  run(s, 0, 22); // standing since 20, move due at 28
+  assert.equal(s.keepGoingRoom(at(22)), 10);
+  assert.equal(s.keepGoing(10, at(22)), 10);
+  assert.equal(s.keepGoing(10, at(23)), 10); // max standing 45: up to 65
+  assert.deepEqual(s.status(at(23)).slice(0, 1), ['Move in 25m']);
+  // the eye break keeps its own schedule while you keep standing
+  assert.deepEqual(run(s, 23.5, 49).map((e) => `${e.m}:${e.kind}`), ['40:eyes', '48:move']);
+});
+
+test('correcting the posture drops a snoozed stand reminder', () => {
+  const s = new Scheduler(noLong(), START);
+  const [stand] = run(s, 0, 20);
+  s.snooze(stand, 5, at(20));
+  s.setPosture('sit', at(21));
+  assert.equal(s.state.snoozed.length, 0);
+});
+
+test('limits are never shorter than the normal sit and stand time', () => {
+  const n = normalize({ sitStand: { sitMin: 90, standMin: 30, maxSitMin: 20, maxStandMin: 10 } });
+  assert.equal(n.sitStand.maxSitMin, 90);
+  assert.equal(n.sitStand.maxStandMin, 30);
+});
