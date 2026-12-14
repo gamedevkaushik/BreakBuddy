@@ -9,6 +9,10 @@ contextBridge.exposeInMainWorld('bb', {
   testReminder: (kind) => ipcRenderer.invoke('reminder:test', kind),
   openLink: (url) => ipcRenderer.invoke('link:open', url),
   onSettingsChanged: (fn) => ipcRenderer.on('settings:changed', (_e, data) => fn(data)),
+  checkUpdates: () => ipcRenderer.invoke('updates:check'),
+  openUpdate: () => ipcRenderer.invoke('updates:open'),
+  onShowTab: (fn) => ipcRenderer.on('settings:tab', (_e, tab) => fn(tab)),
+  onUpdateState: (fn) => ipcRenderer.on('updates:state', (_e, data) => fn(data)),
 
   // popup window
   onShow: (fn) => ipcRenderer.on('popup:show', (_e, data) => fn(data)),

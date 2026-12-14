@@ -128,6 +128,64 @@ function renderMeals() {
   $('#addMeal').disabled = settings.meals.length >= 8;
 }
 
+// ---------------------------------------------------------------- tabs
+
+const TAB_KEY = 'bb.settingsTab';
+
+function showTab(name, focus = false) {
+  const tabs = $$('[role="tab"]');
+  const tab = tabs.find((t) => t.dataset.tab === name) || tabs[0];
+  for (const t of tabs) {
+    const on = t === tab;
+    t.setAttribute('aria-selected', String(on));
+    t.tabIndex = on ? 0 : -1;
+    $(`#panel-${t.dataset.tab}`).hidden = !on;
+  }
+  if (focus) tab.focus();
+  window.scrollTo(0, 0);
+  try {
+    localStorage.setItem(TAB_KEY, tab.dataset.tab);
+  } catch {
+    /* storage unavailable */
+  }
+}
+
+function wireTabs() {
+  const tabs = $$('[role="tab"]');
+  for (const t of tabs) {
+    t.addEventListener('click', () => showTab(t.dataset.tab));
+    // Arrow keys move between tabs, as in native tab bars.
+    t.addEventListener('keydown', (e) => {
+      const i = tabs.indexOf(t);
+      const next = { ArrowRight: i + 1, ArrowLeft: i - 1, Home: 0, End: tabs.length - 1 }[e.key];
+      if (next === undefined) return;
+      e.preventDefault();
+      showTab(tabs[(next + tabs.length) % tabs.length].dataset.tab, true);
+    });
+  }
+}
+
+// ------------------------------------------------------------- updates
+
+function renderUpdate(u) {
+  const status = $('#updateStatus');
+  const get = $('#getUpdate');
+  $('#checkNow').disabled = u.state === 'checking';
+  get.hidden = u.state !== 'available';
+  status.className = 'status';
+  status.title = u.checkedAt ? `Last checked ${new Date(u.checkedAt).toLocaleString()}` : '';
+  if (u.state === 'checking') status.textContent = 'Checking…';
+  else if (u.state === 'available') {
+    status.textContent = `Version ${u.latest.version} is available (you have ${u.current}).`;
+    status.classList.add('ok');
+    get.textContent = `Download ${u.latest.version}`;
+  } else if (u.state === 'current') status.textContent = `You're up to date (${u.current}).`;
+  else if (u.state === 'error') {
+    status.textContent = "Couldn't check. Are you online? Try again later.";
+    status.classList.add('err');
+  } else status.textContent = '';
+}
+
 function queueSave() {
   renderHints();
   clearTimeout(saveTimer);
@@ -198,6 +256,9 @@ function wire() {
   });
 
   $('#close').addEventListener('click', () => window.close());
+
+  $('#checkNow').addEventListener('click', () => window.bb.checkUpdates());
+  $('#getUpdate').addEventListener('click', () => window.bb.openUpdate());
 }
 
 (async function init() {
@@ -217,6 +278,17 @@ function wire() {
   meta.append(a);
   render();
   wire();
+  wireTabs();
+  let tab = 'setup';
+  try {
+    tab = new URLSearchParams(location.search).get('tab') || (data.firstRun ? 'setup' : localStorage.getItem(TAB_KEY)) || 'setup';
+  } catch {
+    /* storage unavailable */
+  }
+  showTab(tab);
+  renderUpdate(data.updates);
+  window.bb.onUpdateState(renderUpdate);
+  window.bb.onShowTab((t) => showTab(t));
   // The tray's "Working at" switch changes the setup while this window may be open.
   window.bb.onSettingsChanged((next) => {
     settings = next;

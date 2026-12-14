@@ -23,6 +23,8 @@ const DEFAULTS = Object.freeze({
   workdayNudge: { enabled: true, hours: 9 },
   reminders: { style: 'popup', sound: true },
   startAtLogin: true,
+  // Daily check for a newer release on GitHub (notify only; nothing is downloaded or sent about you).
+  updates: { autoCheck: true },
 });
 
 const SETUPS = ['sitStand', 'sitOnly', 'standOnly', 'home'];
@@ -127,6 +129,7 @@ function normalize(input) {
     },
     reminders: { style, sound: bool(g('reminders').sound, d.reminders.sound) },
     startAtLogin: bool(i.startAtLogin, d.startAtLogin),
+    updates: { autoCheck: bool(g('updates').autoCheck, d.updates.autoCheck) },
   };
 }
 
