@@ -25,7 +25,11 @@ and screenshots into that folder, then exits 0/1.
   reminder is <= 3 min away), long breaks, meals (once per working session, 30-min window), end-of-day nudge, working
   hours incl. overnight shifts (a shift belongs to the day it started), idle/sleep gaps reset timers, pause / pause for
   session / snooze. A new day (meals, nudge, totals) starts after off-hours, or at midnight when there are none.
-  Changing settings restarts only the timers whose own settings changed. Test anything here in `test/scheduler.test.js` with simulated time.
+  Changing settings restarts only the timers whose own settings changed.
+  Posture: `phase`/`phaseStart`/`phaseDue` hold what the user is doing and when the next cycle reminder is due.
+  `keepGoing()` / `continueFrom()` extend the current posture (capped by `maxSitMin`/`maxStandMin`);
+  `setPosture()` corrects it: if the user ignored the last automatic switch (`autoFrom`), it is undone and the
+  posture counts from its real start (next reminder no sooner than `graceMin`), otherwise the switch starts now. Test anything here in `test/scheduler.test.js` with simulated time.
 - `src/settings.js`: defaults, `normalize()` (merges, clamps, rejects junk; always run user input through it), and
   `SettingsStore` (atomic write to `settings.json` in Electron's userData folder).
 - `src/main.js`: Electron main process: tray + menu (rebuilt every 15 s tick), pop-up window queue, system notifications,
@@ -49,7 +53,7 @@ and screenshots into that folder, then exits 0/1.
 
 ## Status (v1.0.0, Dec 2026)
 
-Done: everything above; 28 unit tests passing; smoke test passing on Linux.
+Done: everything above; 37 unit tests passing; smoke test passing on Linux.
 Verified only in a Linux virtual display so far. **Not yet run on real Windows or macOS.** First job on a Mac:
 `npm install && npm start`, check the menu bar icon (template image), pop-up placement, notifications permission,
 and `npm run dist:mac`.

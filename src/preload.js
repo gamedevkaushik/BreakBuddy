@@ -13,5 +13,6 @@ contextBridge.exposeInMainWorld('bb', {
   onShow: (fn) => ipcRenderer.on('popup:show', (_e, data) => fn(data)),
   done: () => ipcRenderer.send('popup:done'),
   snooze: (minutes) => ipcRenderer.send('popup:snooze', minutes),
+  keepGoing: () => ipcRenderer.send('popup:keep'),
   resize: (height) => ipcRenderer.send('popup:resize', height),
 });

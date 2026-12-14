@@ -45,6 +45,16 @@
         <label>Move <span class="num"><input type="number" min="1" max="15" data-path="sitStand.moveMin" /> min</span></label>
       </div>
       <p class="hint dep" data-dep="sitStand.enabled" id="cycleHint"></p>
+      <div class="dep row" data-dep="sitStand.enabled">
+        <label>Keep going adds <span class="num"><input type="number" min="5" max="30" data-path="sitStand.continueMin" /> min</span></label>
+        <label>Max sitting <span class="num"><input type="number" min="10" max="240" data-path="sitStand.maxSitMin" /> min</span></label>
+        <label>Max standing <span class="num"><input type="number" min="5" max="120" data-path="sitStand.maxStandMin" /> min</span></label>
+      </div>
+      <div class="dep row" data-dep="sitStand.enabled">
+        <label>After a correction, remind me no sooner than <span class="num"><input type="number" min="1" max="30" data-path="sitStand.graceMin" /> min</span></label>
+      </div>
+      <p class="hint dep" data-dep="sitStand.enabled">Comfortable where you are? Use <b>Keep sitting</b> or <b>Keep standing</b> on a reminder, up to the max time.
+        Didn't switch when reminded? Pick <b>Sitting</b> or <b>Standing</b> in the tray menu: BreakBuddy counts from when you really changed position.</p>
     </section>
 
     <section class="card">
