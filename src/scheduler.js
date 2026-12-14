@@ -60,6 +60,15 @@ function rotate(list, n) {
   return list[(n * stride) % len];
 }
 
+/** Wording of the break reminder in the single-posture setups. */
+function breakCopy(setup, breakMin) {
+  return {
+    sitOnly: { title: `Stand up and move: ${breakMin} min`, after: 'Then sit back down.' },
+    home: { title: `Get up and move: ${breakMin} min`, after: 'When you sit back down, try a different spot or position.' },
+    standOnly: { title: `Rest your legs: ${breakMin} min`, before: 'Sit or perch if you can, or walk: take the weight off your feet.' },
+  }[setup];
+}
+
 function fmtMin(m) {
   const v = Math.max(0, Math.ceil(m));
   if (v >= 60) return `${Math.floor(v / 60)}h ${String(v % 60).padStart(2, '0')}m`;
@@ -413,11 +422,7 @@ class Scheduler {
     st.autoFrom = from;
     st.stats.move += 1;
     st.lastEye = now; // moving around rests the eyes too
-    const text = {
-      sitOnly: { title: `Stand up and move: ${c.breakMin} min`, after: 'Then sit back down.' },
-      home: { title: `Get up and move: ${c.breakMin} min`, after: 'When you sit back down, try a different spot or position.' },
-      standOnly: { title: `Rest your legs: ${c.breakMin} min`, before: 'Sit or perch if you can, or walk: take the weight off your feet.' },
-    }[setup];
+    const text = breakCopy(setup, c.breakMin);
     const lines = [];
     if (spent >= c.workMin + 2) lines.push(`You've been ${work === 'sit' ? 'sitting' : 'standing'} for ${fmtMin(spent)}.`);
     if (text.before) lines.push(text.before);
@@ -576,4 +581,4 @@ class Scheduler {
   }
 }
 
-module.exports = { Scheduler, isWorkingTime, shiftDayKey, fmtMin, parseHM };
+module.exports = { Scheduler, isWorkingTime, shiftDayKey, fmtMin, parseHM, breakCopy };

@@ -15,8 +15,9 @@ npm run dist:mac          # build .dmg on a Mac; dist:win / dist:linux on those 
 ```
 
 Headless smoke test (used in CI on Linux): `BREAKBUDDY_SELFTEST=/tmp/bbtest xvfb-run -a npx electron --no-sandbox --disable-gpu .`
-It opens the tray, a pop-up and the settings window, edits a setting and switches the setup through the UI, writes `report.json`
-and screenshots into that folder, then exits 0/1.
+It opens the tray, a pop-up and the settings window, edits a setting and switches the setup through the UI, then for each
+setup switches from the tray, shows its cycle reminder in the real pop-up and undoes it from the tray. It writes `report.json`
+and screenshots into that folder, then exits 0/1. It keeps its settings in `<folder>/userdata`, never the real install's.
 
 ## Layout
 

@@ -14,7 +14,8 @@ const {
   shell,
 } = require('electron');
 
-const { Scheduler, fmtMin } = require('./scheduler');
+const { Scheduler, fmtMin, breakCopy } = require('./scheduler');
+const { movesFor, tipsFor } = require('./content');
 const { SettingsStore, DEFAULTS } = require('./settings');
 const { applyStartAtLogin } = require('./autostart');
 const { enqueue, slot } = require('./popupQueue');
@@ -26,6 +27,8 @@ const isMac = process.platform === 'darwin';
 
 // Smoke-test hook used in CI: start, run a few ticks, write a report, quit.
 const SELFTEST = process.env.BREAKBUDDY_SELFTEST || '';
+// The self-test gets its own settings folder, so it never changes (or clashes with) a real install.
+if (SELFTEST) app.setPath('userData', path.join(SELFTEST, 'userdata'));
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -381,12 +384,27 @@ function openSettings() {
   });
 }
 
+/** "Try one" in Settings: a sample of each reminder, worded for the current setup. */
 function sampleReminder(kind) {
   const c = store.data;
+  const move = movesFor(c.setup)[0];
+  const tip = tipsFor(c.setup).find((t) => t.startsWith('Posture')) || tipsFor(c.setup)[0];
+  let cycleBreak = { kind: 'move', title: `Move for ${c.sitStand.moveMin} minutes`, lines: [move, 'Then lower the desk and sit.'], sticky: false, countdownSec: c.sitStand.moveMin * 60 };
+  if (c.setup !== 'sitStand') {
+    const { breakMin } = c.cycles[c.setup];
+    const text = breakCopy(c.setup, breakMin);
+    cycleBreak = {
+      kind: c.setup === 'standOnly' ? 'rest' : 'move',
+      title: text.title,
+      lines: [text.before, move, text.after].filter(Boolean),
+      sticky: false,
+      countdownSec: breakMin * 60,
+    };
+  }
   const samples = {
     stand: { kind, title: 'Time to stand', lines: [`Raise the desk and stand for ${c.sitStand.standMin} minutes.`, 'Eyes too: look about 6 m (20 ft) away for 20 seconds.'], sticky: true },
-    move: { kind, title: `Move for ${c.sitStand.moveMin} minutes`, lines: ['Calves: 15 slow calf raises.', 'Then lower the desk and sit.'], sticky: false, countdownSec: c.sitStand.moveMin * 60 },
-    eyes: { kind, title: '20-20-20 eye break', lines: ['Look at something about 6 m (20 ft) away for 20 seconds.', 'Posture check: feet flat, knees about level with your hips.'], sticky: false, countdownSec: 20 },
+    move: cycleBreak,
+    eyes: { kind, title: '20-20-20 eye break', lines: ['Look at something about 6 m (20 ft) away for 20 seconds.', tip], sticky: false, countdownSec: 20 },
     long: { kind, title: `Long break: ${c.longBreak.durationMin} minutes`, lines: ['Leave the desk: walk (outside if you can), drink water, look far away.'], sticky: true, countdownSec: c.longBreak.durationMin * 60 },
     meal: { kind, title: `${(c.meals[0] && c.meals[0].label) || 'Meal'} break`, lines: ['Step away from the desk for 30 minutes or more.'], sticky: true },
   };
@@ -460,6 +478,54 @@ app.on('before-quit', () => {
   if (timer) clearInterval(timer);
 });
 
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+const menuLabels = () => buildMenu().items.map((i) => i.label).filter(Boolean);
+
+// What each setup should do when its cycle reminder comes up, and how to say "I didn't".
+const SELFTEST_SETUPS = [
+  { setup: 'sitOnly', work: 'sit', kind: 'move', title: /^Stand up and move: 3 min$/, undo: "I didn't move: still sitting", early: 'I just moved' },
+  { setup: 'standOnly', work: 'stand', kind: 'rest', title: /^Rest your legs: 5 min$/, undo: "I didn't rest: still standing", early: 'I just rested my legs' },
+  { setup: 'home', work: 'sit', kind: 'move', title: /^Get up and move: 3 min$/, undo: "I didn't move: still sitting", early: 'I just moved' },
+  { setup: 'sitStand', work: 'sit', kind: 'stand', title: /^Time to stand$/, undo: 'Sitting' },
+];
+
+/** Switch to a setup from the tray, bring its cycle reminder up in the real pop-up, then undo it from the tray. */
+function selfTestSetup(t, step, shots) {
+  const name = `setup ${t.setup}`;
+  switchSetup(t.setup);
+  step(`${name}: tray switch`, () => {
+    if (store.data.setup !== t.setup) throw new Error(`setup is ${store.data.setup}`);
+    if (scheduler.posture() !== t.work) throw new Error(`posture is ${scheduler.posture()}`);
+    if (!menuLabels().includes(`Working at: ${SETUP_LABELS[t.setup]}`)) throw new Error('tray does not show the setup');
+  });
+  // Bring the cycle reminder forward instead of waiting for it (timing is covered by the unit tests).
+  scheduler.state.phaseDue = new Date(Date.now() - 1000);
+  const now = new Date();
+  showReminder(scheduler.isSingle() ? scheduler.advanceSingle(now) : scheduler.advanceSitStand(now));
+  return wait(800)
+    .then(() => {
+      step(`${name}: reminder`, () => {
+        if (!currentReminder || currentReminder.kind !== t.kind) throw new Error(`pop-up shows ${currentReminder && currentReminder.kind}`);
+        if (!t.title.test(currentReminder.title)) throw new Error(`title "${currentReminder.title}"`);
+        if (!currentReminder.keepGoing) throw new Error('no keep-going offer');
+        if (!popupWin.isVisible()) throw new Error('pop-up hidden');
+      });
+      return popupWin.webContents.capturePage().then((img) => shots.push([`popup-${t.setup}`, img]));
+    })
+    .then(() => {
+      const labels = menuLabels();
+      step(`${name}: tray offers undo`, () => {
+        if (!labels.includes(t.undo)) throw new Error(`no "${t.undo}" in ${JSON.stringify(labels)}`);
+        if (t.early && !labels.includes(t.early)) throw new Error(`no "${t.early}"`);
+      });
+      correctPosture(t.work);
+      step(`${name}: undo`, () => {
+        if (scheduler.posture() !== t.work) throw new Error(`posture is ${scheduler.posture()}`);
+        if (currentReminder && slot(currentReminder) === 'cycle') throw new Error('cycle pop-up still showing');
+      });
+    });
+}
+
 function runSelfTest() {
   const fs = require('fs');
   const report = { ok: false, steps: [] };
@@ -511,6 +577,7 @@ function runSelfTest() {
         });
       })
       .then(() => settingsWin.webContents.capturePage().then((img) => shots.push(['settings-top-home', img])))
+      .then(() => SELFTEST_SETUPS.reduce((p, t) => p.then(() => selfTestSetup(t, step, shots)), Promise.resolve()))
       .catch((err) => report.steps.push({ name: 'settings interaction', ok: false, error: String(err) }))
       .then(() => Promise.all([
       popupWin.webContents.capturePage().then((img) => shots.push(['popup', img])),

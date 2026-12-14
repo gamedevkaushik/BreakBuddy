@@ -56,6 +56,9 @@ function renderHints() {
       : `${duration(len)} session${e <= s ? ', ending after midnight' : ''}.`;
 
   for (const el of $$('[data-setup]')) el.hidden = el.dataset.setup !== settings.setup;
+  // "Try one": only the sit-stand desk has a stand reminder; a standing desk rests instead of moving.
+  $('[data-test="stand"]').hidden = settings.setup !== 'sitStand';
+  $('[data-test="move"]').textContent = settings.setup === 'standOnly' ? 'Rest' : 'Move';
 
   const ss = settings.sitStand;
   const cyc = ss.sitMin + ss.standMin + ss.moveMin;
