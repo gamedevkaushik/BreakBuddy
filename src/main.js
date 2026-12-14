@@ -19,7 +19,7 @@ const { SettingsStore, DEFAULTS } = require('./settings');
 const { applyStartAtLogin } = require('./autostart');
 
 const TICK_MS = 15 * 1000;
-const PROJECT_URL = 'https://github.com/OWNER/breakbuddy';
+const PROJECT_URL = 'https://github.com/gamedevkaushik/BreakBuddy';
 const ASSETS = path.join(__dirname, '..', 'assets');
 const isMac = process.platform === 'darwin';
 

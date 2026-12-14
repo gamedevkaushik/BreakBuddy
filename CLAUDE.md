@@ -53,7 +53,6 @@ and `npm run dist:mac`.
 
 ## Open items / ideas
 
-- Replace the `OWNER` placeholder (package.json `homepage`, `src/main.js` PROJECT_URL) with the real GitHub username.
 - Code signing: Windows certificate and Apple Developer ID + notarization (secrets go in `release.yml`) to remove
   SmartScreen / Gatekeeper warnings.
 - Auto-update (electron-updater against GitHub Releases).

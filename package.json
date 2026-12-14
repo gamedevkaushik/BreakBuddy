@@ -6,7 +6,9 @@
   "main": "src/main.js",
   "author": "BreakBuddy contributors",
   "license": "MIT",
-  "homepage": "https://github.com/OWNER/breakbuddy",
+  "homepage": "https://github.com/gamedevkaushik/BreakBuddy",
+  "repository": { "type": "git", "url": "https://github.com/gamedevkaushik/BreakBuddy.git" },
+  "bugs": "https://github.com/gamedevkaushik/BreakBuddy/issues",
   "scripts": {
     "start": "electron .",
     "test": "node --test test/*.test.js",
