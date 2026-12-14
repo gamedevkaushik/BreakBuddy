@@ -11,6 +11,7 @@ html, body { margin: 0; background: var(--bg); color: var(--fg); overflow: hidde
 .card { padding: 16px 18px 14px; -webkit-app-region: drag; border-left: 4px solid var(--accent); min-height: 100vh; }
 .card[data-kind='eyes'] { --accent: #58a6ff; }
 .card[data-kind='move'] { --accent: #d29922; }
+.card[data-kind='rest'] { --accent: #39c5bb; }
 .card[data-kind='long'] { --accent: #f778ba; }
 .card[data-kind='meal'] { --accent: #ff7b72; }
 .card[data-kind='wrap'] { --accent: #a371f7; }

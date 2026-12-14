@@ -55,6 +55,11 @@ function renderHints() {
       ? 'Start and end are the same: reminders run all day on the chosen days.'
       : `${duration(len)} session${e <= s ? ', ending after midnight' : ''}.`;
 
+  for (const el of $$('[data-setup]')) el.hidden = el.dataset.setup !== settings.setup;
+  // "Try one": only the sit-stand desk has a stand reminder; a standing desk rests instead of moving.
+  $('[data-test="stand"]').hidden = settings.setup !== 'sitStand';
+  $('[data-test="move"]').textContent = settings.setup === 'standOnly' ? 'Rest' : 'Move';
+
   const ss = settings.sitStand;
   const cyc = ss.sitMin + ss.standMin + ss.moveMin;
   $('#cycleHint').textContent = `One cycle is ${cyc} min: about ${Math.round((ss.standMin / cyc) * 100)}% of your time standing.`;
@@ -212,4 +217,9 @@ function wire() {
   meta.append(a);
   render();
   wire();
+  // The tray's "Working at" switch changes the setup while this window may be open.
+  window.bb.onSettingsChanged((next) => {
+    settings = next;
+    render();
+  });
 })();

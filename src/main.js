@@ -14,7 +14,8 @@ const {
   shell,
 } = require('electron');
 
-const { Scheduler, fmtMin } = require('./scheduler');
+const { Scheduler, fmtMin, breakCopy } = require('./scheduler');
+const { movesFor, tipsFor } = require('./content');
 const { SettingsStore, DEFAULTS } = require('./settings');
 const { applyStartAtLogin } = require('./autostart');
 const { enqueue, slot } = require('./popupQueue');
@@ -26,6 +27,8 @@ const isMac = process.platform === 'darwin';
 
 // Smoke-test hook used in CI: start, run a few ticks, write a report, quit.
 const SELFTEST = process.env.BREAKBUDDY_SELFTEST || '';
+// The self-test gets its own settings folder, so it never changes (or clashes with) a real install.
+if (SELFTEST) app.setPath('userData', path.join(SELFTEST, 'userdata'));
 
 if (!app.requestSingleInstanceLock()) {
   app.quit();
@@ -192,19 +195,52 @@ function correctPosture(posture) {
   refreshTray();
 }
 
+const SETUP_LABELS = {
+  sitStand: 'Sit-stand desk',
+  sitOnly: 'Sitting desk',
+  standOnly: 'Standing desk',
+  home: 'Home: sofa, bed or chair',
+};
+const WORD = { sit: 'Sitting', stand: 'Standing', move: 'Moving', rest: 'Resting' };
+
 function postureItems() {
   const posture = scheduler.posture();
   if (!posture || lastMode !== 'active') return [];
-  const mins = fmtMin(scheduler.postureMinutes(new Date()));
-  const items = [
-    { label: posture === 'sit' ? `Sitting · ${mins}` : 'Sitting', type: 'radio', checked: posture === 'sit', click: () => correctPosture('sit') },
-    { label: posture === 'stand' ? `Standing · ${mins}` : 'Standing', type: 'radio', checked: posture === 'stand', click: () => correctPosture('stand') },
-  ];
-  if (posture === 'move') items.unshift({ label: `Moving · ${mins}`, enabled: false });
-  const room = scheduler.keepGoingRoom(new Date());
-  if (posture !== 'move') {
+  const now = new Date();
+  const mins = fmtMin(scheduler.postureMinutes(now));
+  const items = [];
+  if (!scheduler.isSingle()) {
+    // Sit-stand desk: pick the real posture; undoes an ignored switch or switches now.
+    if (posture === 'move') items.push({ label: `Moving · ${mins}`, enabled: false });
+    for (const p of ['sit', 'stand']) {
+      items.push({
+        label: posture === p ? `${WORD[p]} · ${mins}` : WORD[p],
+        type: 'radio',
+        checked: posture === p,
+        click: () => correctPosture(p),
+      });
+    }
+  } else {
+    // One working posture: show it, undo an ignored break, or record a break taken early.
+    const work = scheduler.workPosture();
+    const brk = work === 'stand' ? 'rest' : 'move';
+    items.push({ label: `${WORD[posture]} · ${mins}`, enabled: false });
+    if (scheduler.undoablePosture() === work) {
+      items.push({ label: `I didn't ${brk}: still ${WORD[work].toLowerCase()}`, click: () => correctPosture(work) });
+    }
     items.push({
-      label: room > 0 ? `Keep ${posture === 'sit' ? 'sitting' : 'standing'} +${room} min` : `Max ${posture === 'sit' ? 'sitting' : 'standing'} time reached`,
+      label: work === 'stand' ? 'I just rested my legs' : 'I just moved',
+      click: () => {
+        if (scheduler.didMove(new Date())) dropCyclePopups();
+        refreshTray();
+      },
+    });
+  }
+  if (!scheduler.isBreakPhase()) {
+    const room = scheduler.keepGoingRoom(now);
+    const word = WORD[posture].toLowerCase();
+    items.push({
+      label: room > 0 ? `Keep ${word} +${room} min` : `Max ${word} time reached`,
       enabled: room > 0,
       click: () => {
         if (scheduler.keepGoing(room, new Date())) dropCyclePopups();
@@ -215,9 +251,29 @@ function postureItems() {
   return [...items, { type: 'separator' }];
 }
 
+/** Settings changed outside the settings window: keep its copy in step. */
+function pushSettingsToWindow(saved) {
+  if (settingsWin && !settingsWin.isDestroyed()) settingsWin.webContents.send('settings:changed', saved);
+}
+
+function switchSetup(setup) {
+  if (store.data.setup === setup) return;
+  const saved = store.save({ ...store.data, setup });
+  scheduler.updateSettings(saved, new Date());
+  dropCyclePopups();
+  pushSettingsToWindow(saved);
+  refreshTray();
+}
+
 function pauseFor(minutes) {
   scheduler.pause(new Date(Date.now() + minutes * 60000), new Date());
   refreshTray();
+}
+
+function todayMoves(s) {
+  const setup = store.data.setup;
+  if (setup === 'sitStand') return `${s.stand} stands`;
+  return `${s.move} ${setup === 'standOnly' ? 'rests' : 'moves'}`;
 }
 
 function buildMenu() {
@@ -228,7 +284,7 @@ function buildMenu() {
   return Menu.buildFromTemplate([
     ...lines.map((label) => ({ label, enabled: false })),
     { type: 'separator' },
-    { label: `Today: ${fmtMin(s.activeMin)} active, ${s.stand} stands, ${breaks} breaks`, enabled: false },
+    { label: `Today: ${fmtMin(s.activeMin)} active, ${todayMoves(s)}, ${breaks} breaks`, enabled: false },
     { type: 'separator' },
     ...postureItems(),
     {
@@ -262,6 +318,15 @@ function buildMenu() {
           ],
         },
     { type: 'separator' },
+    {
+      label: `Working at: ${SETUP_LABELS[store.data.setup]}`,
+      submenu: Object.entries(SETUP_LABELS).map(([id, label]) => ({
+        label,
+        type: 'radio',
+        checked: store.data.setup === id,
+        click: () => switchSetup(id),
+      })),
+    },
     { label: 'Settings…', click: () => openSettings() },
     { label: 'Show a test reminder', click: () => showReminder(sampleReminder('stand')) },
     { type: 'separator' },
@@ -319,12 +384,27 @@ function openSettings() {
   });
 }
 
+/** "Try one" in Settings: a sample of each reminder, worded for the current setup. */
 function sampleReminder(kind) {
   const c = store.data;
+  const move = movesFor(c.setup)[0];
+  const tip = tipsFor(c.setup).find((t) => t.startsWith('Posture')) || tipsFor(c.setup)[0];
+  let cycleBreak = { kind: 'move', title: `Move for ${c.sitStand.moveMin} minutes`, lines: [move, 'Then lower the desk and sit.'], sticky: false, countdownSec: c.sitStand.moveMin * 60 };
+  if (c.setup !== 'sitStand') {
+    const { breakMin } = c.cycles[c.setup];
+    const text = breakCopy(c.setup, breakMin);
+    cycleBreak = {
+      kind: c.setup === 'standOnly' ? 'rest' : 'move',
+      title: text.title,
+      lines: [text.before, move, text.after].filter(Boolean),
+      sticky: false,
+      countdownSec: breakMin * 60,
+    };
+  }
   const samples = {
     stand: { kind, title: 'Time to stand', lines: [`Raise the desk and stand for ${c.sitStand.standMin} minutes.`, 'Eyes too: look about 6 m (20 ft) away for 20 seconds.'], sticky: true },
-    move: { kind, title: `Move for ${c.sitStand.moveMin} minutes`, lines: ['Calves: 15 slow calf raises.', 'Then lower the desk and sit.'], sticky: false, countdownSec: c.sitStand.moveMin * 60 },
-    eyes: { kind, title: '20-20-20 eye break', lines: ['Look at something about 6 m (20 ft) away for 20 seconds.', 'Posture check: feet flat, knees about level with your hips.'], sticky: false, countdownSec: 20 },
+    move: cycleBreak,
+    eyes: { kind, title: '20-20-20 eye break', lines: ['Look at something about 6 m (20 ft) away for 20 seconds.', tip], sticky: false, countdownSec: 20 },
     long: { kind, title: `Long break: ${c.longBreak.durationMin} minutes`, lines: ['Leave the desk: walk (outside if you can), drink water, look far away.'], sticky: true, countdownSec: c.longBreak.durationMin * 60 },
     meal: { kind, title: `${(c.meals[0] && c.meals[0].label) || 'Meal'} break`, lines: ['Step away from the desk for 30 minutes or more.'], sticky: true },
   };
@@ -341,8 +421,10 @@ ipcMain.handle('settings:get', () => ({
 }));
 
 ipcMain.handle('settings:save', (_e, next) => {
+  const before = store.data.setup;
   const saved = store.save({ ...next, firstRunDone: true });
   scheduler.updateSettings(saved, new Date());
+  if (saved.setup !== before) dropCyclePopups();
   applyStartAtLogin(app, saved.startAtLogin);
   lastMode = 'active';
   tick();
@@ -396,9 +478,82 @@ app.on('before-quit', () => {
   if (timer) clearInterval(timer);
 });
 
+const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+
+/**
+ * Screenshot a window into shots. Hidden windows are skipped: on Linux, capturePage() of a hidden
+ * window never settles, which used to hang the CI smoke test. Gives up after 5 s either way.
+ */
+function capture(win, name, shots) {
+  if (!win || win.isDestroyed() || !win.isVisible()) return Promise.resolve();
+  return Promise.race([win.webContents.capturePage().then((img) => shots.push([name, img])), wait(5000)]);
+}
+const menuLabels = () => buildMenu().items.map((i) => i.label).filter(Boolean);
+
+// What each setup should do when its cycle reminder comes up, and how to say "I didn't".
+const SELFTEST_SETUPS = [
+  { setup: 'sitOnly', work: 'sit', kind: 'move', title: /^Stand up and move: 3 min$/, undo: "I didn't move: still sitting", early: 'I just moved' },
+  { setup: 'standOnly', work: 'stand', kind: 'rest', title: /^Rest your legs: 5 min$/, undo: "I didn't rest: still standing", early: 'I just rested my legs' },
+  { setup: 'home', work: 'sit', kind: 'move', title: /^Get up and move: 3 min$/, undo: "I didn't move: still sitting", early: 'I just moved' },
+  { setup: 'sitStand', work: 'sit', kind: 'stand', title: /^Time to stand$/, undo: 'Sitting' },
+];
+
+/** Switch to a setup from the tray, bring its cycle reminder up in the real pop-up, then undo it from the tray. */
+function selfTestSetup(t, step, shots) {
+  const name = `setup ${t.setup}`;
+  switchSetup(t.setup);
+  step(`${name}: tray switch`, () => {
+    if (store.data.setup !== t.setup) throw new Error(`setup is ${store.data.setup}`);
+    if (scheduler.posture() !== t.work) throw new Error(`posture is ${scheduler.posture()}`);
+    if (!menuLabels().includes(`Working at: ${SETUP_LABELS[t.setup]}`)) throw new Error('tray does not show the setup');
+  });
+  // Bring the cycle reminder forward instead of waiting for it (timing is covered by the unit tests).
+  scheduler.state.phaseDue = new Date(Date.now() - 1000);
+  const now = new Date();
+  showReminder(scheduler.isSingle() ? scheduler.advanceSingle(now) : scheduler.advanceSitStand(now));
+  return wait(800)
+    .then(() => {
+      step(`${name}: reminder`, () => {
+        if (!currentReminder || currentReminder.kind !== t.kind) throw new Error(`pop-up shows ${currentReminder && currentReminder.kind}`);
+        if (!t.title.test(currentReminder.title)) throw new Error(`title "${currentReminder.title}"`);
+        if (!currentReminder.keepGoing) throw new Error('no keep-going offer');
+        if (!popupWin.isVisible()) throw new Error('pop-up hidden');
+      });
+      return capture(popupWin, `popup-${t.setup}`, shots);
+    })
+    .then(() => {
+      const labels = menuLabels();
+      step(`${name}: tray offers undo`, () => {
+        if (!labels.includes(t.undo)) throw new Error(`no "${t.undo}" in ${JSON.stringify(labels)}`);
+        if (t.early && !labels.includes(t.early)) throw new Error(`no "${t.early}"`);
+      });
+      correctPosture(t.work);
+      step(`${name}: undo`, () => {
+        if (scheduler.posture() !== t.work) throw new Error(`posture is ${scheduler.posture()}`);
+        if (currentReminder && slot(currentReminder) === 'cycle') throw new Error('cycle pop-up still showing');
+      });
+    });
+}
+
 function runSelfTest() {
   const fs = require('fs');
   const report = { ok: false, steps: [] };
+  let finished = false;
+  const finish = (shots) => {
+    if (finished) return;
+    finished = true;
+    for (const [name, img] of shots) fs.writeFileSync(path.join(SELFTEST, `${name}.png`), img.toPNG());
+    report.status = scheduler.status(new Date(), lastMode);
+    report.ok = report.steps.every((s) => s.ok);
+    fs.writeFileSync(path.join(SELFTEST, 'report.json'), JSON.stringify(report, null, 2));
+    app.exit(report.ok ? 0 : 1);
+  };
+  const shots = [];
+  // Never hang: whatever is still pending after 90 s fails the test.
+  setTimeout(() => {
+    report.steps.push({ name: 'finished within 90 s', ok: false, error: 'self-test timed out' });
+    finish(shots);
+  }, 90000).unref();
   const step = (name, fn) => {
     try {
       fn();
@@ -420,10 +575,11 @@ function runSelfTest() {
     step('settings visible', () => {
       if (!settingsWin || !settingsWin.isVisible()) throw new Error('settings not visible');
     });
-    const shots = [];
-    settingsWin.webContents
-      .executeJavaScript(
-        `(() => { const el = document.querySelector('[data-path="sitStand.sitMin"]'); el.value = '25'; el.dispatchEvent(new Event('input')); window.scrollTo(0, document.body.scrollHeight); return true; })()`,
+    capture(popupWin, 'popup', shots)
+      .then(() =>
+        settingsWin.webContents.executeJavaScript(
+          `(() => { const el = document.querySelector('[data-path="sitStand.sitMin"]'); el.value = '25'; el.dispatchEvent(new Event('input')); window.scrollTo(0, document.body.scrollHeight); return true; })()`,
+        ),
       )
       .then(() => new Promise((r) => setTimeout(r, 1200)))
       .then(() => {
@@ -432,19 +588,25 @@ function runSelfTest() {
           if (scheduler.settings.sitStand.sitMin !== 25) throw new Error('scheduler not updated');
         });
       })
-      .then(() => settingsWin.webContents.capturePage().then((img) => shots.push(['settings-bottom', img])))
+      .then(() => capture(settingsWin, 'settings-bottom', shots))
+      .then(() =>
+        settingsWin.webContents.executeJavaScript(
+          `(() => { const r = document.querySelector('input[name="setup"][value="home"]'); r.checked = true; r.dispatchEvent(new Event('change')); window.scrollTo(0, 0); return true; })()`,
+        ),
+      )
+      .then(() => new Promise((r) => setTimeout(r, 1200)))
+      .then(() => {
+        step('setup switch applies', () => {
+          if (store.data.setup !== 'home') throw new Error(`setup is ${store.data.setup}`);
+          if (!scheduler.isSingle() || scheduler.posture() !== 'sit') throw new Error('scheduler not on the home cycle');
+          if (!buildMenu().items.some((i) => i.label === 'I just moved')) throw new Error('tray has no "I just moved"');
+        });
+      })
+      .then(() => capture(settingsWin, 'settings-top-home', shots))
+      .then(() => SELFTEST_SETUPS.reduce((p, t) => p.then(() => selfTestSetup(t, step, shots)), Promise.resolve()))
       .catch((err) => report.steps.push({ name: 'settings interaction', ok: false, error: String(err) }))
-      .then(() => Promise.all([
-      popupWin.webContents.capturePage().then((img) => shots.push(['popup', img])),
-      settingsWin.webContents.capturePage().then((img) => shots.push(['settings', img])),
-    ]))
+      .then(() => capture(settingsWin, 'settings', shots))
       .catch((err) => report.steps.push({ name: 'capture', ok: false, error: String(err) }))
-      .finally(() => {
-        for (const [name, img] of shots) fs.writeFileSync(path.join(SELFTEST, `${name}.png`), img.toPNG());
-        report.status = scheduler.status(new Date(), lastMode);
-        report.ok = report.steps.every((s) => s.ok);
-        fs.writeFileSync(path.join(SELFTEST, 'report.json'), JSON.stringify(report, null, 2));
-        app.exit(report.ok ? 0 : 1);
-      });
+      .finally(() => finish(shots));
   }, 4000);
 }

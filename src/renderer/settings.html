@@ -18,6 +18,22 @@
 
   <main>
     <section class="card">
+      <div class="head"><h2>Your setup</h2></div>
+      <p class="hint">Where do you usually work? This sets the movement cycle, the wording and which movements and tips you get.
+        You can switch any time from the tray menu (<b>Working at</b>); each setup keeps its own times.</p>
+      <div class="choices" role="radiogroup" aria-label="Your setup">
+        <label class="choice"><input type="radio" name="setup" value="sitStand" data-path="setup" />
+          <span><b>Sit-stand desk</b><small>Alternate sitting and standing, with a short move in between.</small></span></label>
+        <label class="choice"><input type="radio" name="setup" value="sitOnly" data-path="setup" />
+          <span><b>Sitting desk</b><small>Get up and move regularly to break up long sitting.</small></span></label>
+        <label class="choice"><input type="radio" name="setup" value="standOnly" data-path="setup" />
+          <span><b>Standing desk, no chair</b><small>Rest your legs regularly: sit, perch or walk, with leg-relief movements.</small></span></label>
+        <label class="choice"><input type="radio" name="setup" value="home" data-path="setup" />
+          <span><b>Home: sofa, bed or any chair</b><small>Get up often and change position, with movements and tips that counter slumping.</small></span></label>
+      </div>
+    </section>
+
+    <section class="card">
       <div class="head">
         <h2>Working hours</h2>
         <label class="switch"><input type="checkbox" data-path="workHours.enabled" /><span></span></label>
@@ -35,9 +51,10 @@
 
     <section class="card">
       <div class="head">
-        <h2>Sit-stand cycle</h2>
+        <h2>Movement cycle</h2>
         <label class="switch"><input type="checkbox" data-path="sitStand.enabled" /><span></span></label>
       </div>
+      <div data-setup="sitStand">
       <p class="hint">For a height-adjustable desk. Cornell's ergonomics guidance suggests roughly 20 sitting, 8 standing, 2 moving.</p>
       <div class="dep row" data-dep="sitStand.enabled">
         <label>Sit <span class="num"><input type="number" min="5" max="120" data-path="sitStand.sitMin" /> min</span></label>
@@ -50,11 +67,45 @@
         <label>Max sitting <span class="num"><input type="number" min="10" max="240" data-path="sitStand.maxSitMin" /> min</span></label>
         <label>Max standing <span class="num"><input type="number" min="5" max="120" data-path="sitStand.maxStandMin" /> min</span></label>
       </div>
+      </div>
+      <div data-setup="sitOnly">
+        <p class="hint">For a regular desk: stand up and move for a few minutes after each stretch of sitting.</p>
+        <div class="dep row" data-dep="sitStand.enabled">
+          <label>Sitting <span class="num"><input type="number" min="10" max="120" data-path="cycles.sitOnly.workMin" /> min</span></label>
+          <label>then move <span class="num"><input type="number" min="1" max="15" data-path="cycles.sitOnly.breakMin" /> min</span></label>
+        </div>
+        <div class="dep row" data-dep="sitStand.enabled">
+          <label>Keep going adds <span class="num"><input type="number" min="5" max="30" data-path="cycles.sitOnly.continueMin" /> min</span></label>
+          <label>Max sitting <span class="num"><input type="number" min="10" max="240" data-path="cycles.sitOnly.maxMin" /> min</span></label>
+        </div>
+      </div>
+      <div data-setup="standOnly">
+        <p class="hint">For a standing desk without a chair: rest your legs regularly. Long static standing strains legs, feet and back too.</p>
+        <div class="dep row" data-dep="sitStand.enabled">
+          <label>Standing <span class="num"><input type="number" min="10" max="120" data-path="cycles.standOnly.workMin" /> min</span></label>
+          <label>then rest <span class="num"><input type="number" min="1" max="15" data-path="cycles.standOnly.breakMin" /> min</span></label>
+        </div>
+        <div class="dep row" data-dep="sitStand.enabled">
+          <label>Keep going adds <span class="num"><input type="number" min="5" max="30" data-path="cycles.standOnly.continueMin" /> min</span></label>
+          <label>Max standing <span class="num"><input type="number" min="10" max="240" data-path="cycles.standOnly.maxMin" /> min</span></label>
+        </div>
+      </div>
+      <div data-setup="home">
+        <p class="hint">For a sofa, bed or any chair: these positions slump the back and neck sooner, so breaks come more often.</p>
+        <div class="dep row" data-dep="sitStand.enabled">
+          <label>Sitting <span class="num"><input type="number" min="10" max="120" data-path="cycles.home.workMin" /> min</span></label>
+          <label>then move <span class="num"><input type="number" min="1" max="15" data-path="cycles.home.breakMin" /> min</span></label>
+        </div>
+        <div class="dep row" data-dep="sitStand.enabled">
+          <label>Keep going adds <span class="num"><input type="number" min="5" max="30" data-path="cycles.home.continueMin" /> min</span></label>
+          <label>Max sitting <span class="num"><input type="number" min="10" max="240" data-path="cycles.home.maxMin" /> min</span></label>
+        </div>
+      </div>
       <div class="dep row" data-dep="sitStand.enabled">
         <label>After a correction, remind me no sooner than <span class="num"><input type="number" min="1" max="30" data-path="sitStand.graceMin" /> min</span></label>
       </div>
-      <p class="hint dep" data-dep="sitStand.enabled">Comfortable where you are? Use <b>Keep sitting</b> or <b>Keep standing</b> on a reminder, up to the max time.
-        Didn't switch when reminded? Pick <b>Sitting</b> or <b>Standing</b> in the tray menu: BreakBuddy counts from when you really changed position.</p>
+      <p class="hint dep" data-dep="sitStand.enabled">Comfortable where you are? Use <b>Keep going</b> on a reminder, up to the max time.
+        Didn't follow a reminder? Correct it in the tray menu (<b>Sitting / Standing</b>, or <b>I didn't move</b>): BreakBuddy counts from when you really changed position.</p>
     </section>
 
     <section class="card">

@@ -6,8 +6,16 @@ const path = require('path');
 const DEFAULTS = Object.freeze({
   version: 1,
   firstRunDone: false,
+  // Where the user works: sitStand (sit-stand desk), sitOnly, standOnly, home (sofa, bed, any chair).
+  setup: 'sitStand',
   workHours: { enabled: true, days: [1, 2, 3, 4, 5], start: '09:00', end: '18:00' },
   sitStand: { enabled: true, sitMin: 20, standMin: 8, moveMin: 2, continueMin: 10, graceMin: 5, maxSitMin: 60, maxStandMin: 45 },
+  // Cycle for the single-posture setups: work posture for workMin, then a break of breakMin.
+  cycles: {
+    sitOnly: { workMin: 30, breakMin: 3, continueMin: 10, maxMin: 60 },
+    standOnly: { workMin: 30, breakMin: 5, continueMin: 10, maxMin: 60 },
+    home: { workMin: 25, breakMin: 3, continueMin: 10, maxMin: 45 },
+  },
   eyes: { enabled: true, everyMin: 20 },
   longBreak: { enabled: true, everyMin: 150, durationMin: 10 },
   meals: [{ time: '13:00', label: 'Lunch' }],
@@ -16,6 +24,8 @@ const DEFAULTS = Object.freeze({
   reminders: { style: 'popup', sound: true },
   startAtLogin: true,
 });
+
+const SETUPS = ['sitStand', 'sitOnly', 'standOnly', 'home'];
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -72,9 +82,23 @@ function normalize(input) {
   sitStand.maxSitMin = Math.max(sitStand.sitMin, num(ss.maxSitMin, d.sitStand.maxSitMin, 10, 240));
   sitStand.maxStandMin = Math.max(sitStand.standMin, num(ss.maxStandMin, d.sitStand.maxStandMin, 5, 120));
 
+  const cycles = {};
+  for (const name of ['sitOnly', 'standOnly', 'home']) {
+    const c = g('cycles')[name] && typeof g('cycles')[name] === 'object' ? g('cycles')[name] : {};
+    const dc = d.cycles[name];
+    const workMin = num(c.workMin, dc.workMin, 10, 120);
+    cycles[name] = {
+      workMin,
+      breakMin: num(c.breakMin, dc.breakMin, 1, 15),
+      continueMin: num(c.continueMin, dc.continueMin, 5, 30),
+      maxMin: Math.max(workMin, num(c.maxMin, dc.maxMin, 10, 240)),
+    };
+  }
+
   return {
     version: 1,
     firstRunDone: bool(i.firstRunDone, false),
+    setup: SETUPS.includes(i.setup) ? i.setup : d.setup,
     workHours: {
       enabled: bool(wh.enabled, d.workHours.enabled),
       days,
@@ -82,6 +106,7 @@ function normalize(input) {
       end: time(wh.end, d.workHours.end),
     },
     sitStand,
+    cycles,
     eyes: {
       enabled: bool(g('eyes').enabled, d.eyes.enabled),
       everyMin: num(g('eyes').everyMin, d.eyes.everyMin, 5, 120),
@@ -130,4 +155,4 @@ class SettingsStore {
   }
 }
 
-module.exports = { DEFAULTS, normalize, SettingsStore };
+module.exports = { DEFAULTS, SETUPS, normalize, SettingsStore };

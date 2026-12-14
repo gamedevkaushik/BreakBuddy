@@ -3,7 +3,12 @@
 Break reminders for long desk days, with first-class support for sit-stand desks.
 Runs quietly in the system tray (menu bar on macOS) on **Windows, macOS and Linux**.
 
-- **Sit-stand cycle**: sit, stand, move (default 20 / 8 / 2 minutes), with a different stretch suggestion each time
+- **Made for your setup**: pick where you work and the cycle, wording, movements and tips follow. Switch any time from the tray (*Working at*):
+  - **Sit-stand desk**: sit, stand, move (default 20 / 8 / 2 minutes)
+  - **Sitting desk**: stand up and move for 3 minutes after every 30 minutes of sitting
+  - **Standing desk, no chair**: rest your legs for 5 minutes after every 30 minutes of standing, with leg-relief movements
+  - **Home (sofa, bed or any chair)**: get up and move every 25 minutes, with movements and tips that counter slumping
+- **29 short movements**: neck, shoulders, back, chest, hips, legs, feet, wrists, eyes and walking, each matched to the setups it suits
 - **Keep going or correct it**: comfortable? *Keep sitting* / *Keep standing* adds 10 minutes (up to a limit you set). Didn't switch when reminded? Pick *Sitting* or *Standing* in the tray menu and the next reminder is based on when you really changed position
 - **20-20-20 eye breaks**: every 20 minutes look about 6 m (20 ft) away for 20 seconds
 - **Long breaks**: a 10-minute break away from the desk every 2.5 hours
