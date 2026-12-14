@@ -20,6 +20,7 @@ const { movesFor, tipsFor } = require('./content');
 const { SettingsStore, DEFAULTS } = require('./settings');
 const { applyStartAtLogin } = require('./autostart');
 const { enqueue, slot } = require('./popupQueue');
+const { presentation, EMERGENCY_HOLD_MS } = require('./presentation');
 const { RELEASES_API, RELEASES_PAGE, DAY_MS, newerRelease, safeReleaseUrl, checkDue } = require('./updates');
 
 const TICK_MS = 15 * 1000;
@@ -132,19 +133,132 @@ ipcMain.handle('updates:check', () => checkForUpdates(true));
 ipcMain.handle('updates:open', () => openUpdatePage());
 
 function showReminder(reminder) {
-  const style = store.data.reminders.style;
-  if (style === 'notification' || style === 'both') showNotification(reminder);
-  if (style === 'popup' || style === 'both') {
+  const pres = presentation(reminder, store.data);
+  if (pres.notify) showNotification(reminder);
+  // Pop-ups and full-screen breaks share one queue: one reminder on screen at a time.
+  if (pres.popup || pres.fullScreen) {
     const next = enqueue(popupQueue, currentReminder, reminder);
     popupQueue = next.queue;
     if (next.replaceCurrent) {
       currentReminder = reminder;
-      if (popupReady && popupWin && !popupWin.isDestroyed()) sendToPopup(reminder);
+      present(reminder);
     } else if (!currentReminder) {
       nextPopup();
     }
   }
 }
+
+/** Put a reminder on screen: the corner pop-up, or a full-screen break. */
+function present(reminder) {
+  const pres = presentation(reminder, store.data);
+  if (pres.fullScreen) {
+    if (popupWin && !popupWin.isDestroyed()) popupWin.hide();
+    showFullScreen(reminder, pres);
+    return;
+  }
+  closeBreakWindows();
+  ensurePopup();
+  if (popupReady) sendToPopup(reminder);
+}
+
+// ------------------------------------------------------- full-screen breaks
+
+let breakWins = []; // [{ win, primary }]
+let breakLocked = false;
+let breakUnlockTimer = null;
+
+/**
+ * Cover every display. The display with the mouse gets the buttons. In lock mode the break takes the
+ * focus back whenever you switch away, until its timer ends. Closing the window (Cmd+W, Alt+F4) is
+ * ignored; quitting BreakBuddy or the emergency exit always ends it.
+ */
+function showFullScreen(reminder, pres) {
+  closeBreakWindows();
+  const endsAt = pres.countdownSec > 0 ? Date.now() + pres.countdownSec * 1000 : null;
+  const active = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  for (const display of screen.getAllDisplays()) {
+    const primary = display.id === active.id;
+    const win = new BrowserWindow({
+      ...display.bounds,
+      show: false,
+      frame: false,
+      resizable: false,
+      movable: false,
+      minimizable: false,
+      maximizable: false,
+      fullscreenable: false,
+      skipTaskbar: true,
+      alwaysOnTop: true,
+      hasShadow: false,
+      enableLargerThanScreen: true,
+      backgroundColor: '#0f131a',
+      title: 'BreakBuddy break',
+      webPreferences: {
+        preload: path.join(__dirname, 'preload.js'),
+        contextIsolation: true,
+        sandbox: true,
+        nodeIntegration: false,
+      },
+    });
+    win.setAlwaysOnTop(true, 'screen-saver');
+    if (isMac) win.setVisibleOnAllWorkspaces(true, { visibleOnFullScreen: true });
+    win.on('close', (e) => e.preventDefault());
+    if (primary) win.on('blur', onBreakBlur);
+    win.loadFile(path.join(__dirname, 'renderer', 'break.html'));
+    win.webContents.once('did-finish-load', () => {
+      if (win.isDestroyed()) return;
+      win.webContents.send('break:show', {
+        reminder,
+        pres,
+        primary,
+        sound: primary && store.data.reminders.sound,
+        endsAt,
+        holdMs: EMERGENCY_HOLD_MS,
+      });
+      win.setBounds(display.bounds);
+      if (primary) {
+        win.show();
+        win.focus();
+        if (isMac) app.focus({ steal: true });
+      } else {
+        win.showInactive();
+      }
+    });
+    breakWins.push({ win, primary });
+  }
+  breakLocked = pres.lock;
+  if (pres.lock && endsAt) {
+    breakUnlockTimer = setTimeout(() => {
+      breakLocked = false;
+    }, endsAt - Date.now());
+  }
+}
+
+/** Lock mode: switching to another app brings the break straight back. */
+function onBreakBlur() {
+  if (!breakLocked) return;
+  setTimeout(() => {
+    const main = breakWins.find((b) => b.primary);
+    if (!breakLocked || !main || main.win.isDestroyed()) return;
+    if (isMac) app.focus({ steal: true });
+    main.win.show();
+    main.win.moveTop();
+    main.win.focus();
+  }, 100);
+}
+
+function closeBreakWindows() {
+  clearTimeout(breakUnlockTimer);
+  breakLocked = false;
+  for (const { win } of breakWins) if (!win.isDestroyed()) win.destroy();
+  breakWins = [];
+}
+
+ipcMain.on('break:skip', () => {
+  console.log('Break skipped with the emergency exit');
+  nextPopup();
+  refreshTray();
+});
 
 function showNotification(reminder) {
   if (!Notification.isSupported()) return;
@@ -189,7 +303,7 @@ function ensurePopup() {
   popupWin.loadFile(path.join(__dirname, 'renderer', 'popup.html'));
   popupWin.webContents.once('did-finish-load', () => {
     popupReady = true;
-    if (currentReminder) sendToPopup(currentReminder);
+    if (currentReminder) present(currentReminder);
   });
   popupWin.on('closed', () => {
     popupWin = null;
@@ -216,10 +330,10 @@ function nextPopup() {
   currentReminder = popupQueue.shift() || null;
   if (!currentReminder) {
     if (popupWin && !popupWin.isDestroyed()) popupWin.hide();
+    closeBreakWindows();
     return;
   }
-  ensurePopup();
-  if (popupReady) sendToPopup(currentReminder);
+  present(currentReminder);
 }
 
 ipcMain.on('popup:done', () => nextPopup());
@@ -485,6 +599,7 @@ function sampleReminder(kind) {
     long: { kind, title: `Long break: ${c.longBreak.durationMin} minutes`, lines: ['Leave the desk: walk (outside if you can), drink water, look far away.'], sticky: true, countdownSec: c.longBreak.durationMin * 60 },
     meal: { kind, title: `${(c.meals[0] && c.meals[0].label) || 'Meal'} break`, lines: ['Step away from the desk for 30 minutes or more.'], sticky: true },
   };
+  if (kind === 'fullscreen') return { ...cycleBreak, test: true, forceFullScreen: true };
   return { ...(samples[kind] || samples.stand), test: true };
 }
 
@@ -655,6 +770,95 @@ function selfTestUpdate(step, shots) {
     });
 }
 
+/** What the main full-screen break window shows: which buttons, the note. */
+function readBreak() {
+  const main = breakWins.find((b) => b.primary);
+  if (!main || main.win.isDestroyed()) return Promise.resolve(null);
+  return main.win.webContents.executeJavaScript(
+    `(() => { const h = (id) => document.getElementById(id).hidden;
+      return { done: !h('done'), snooze: !h('snooze'), keep: !h('keep'), emergency: !h('emergency'),
+        title: document.getElementById('title').textContent, note: document.getElementById('note').textContent }; })()`,
+  );
+}
+
+/**
+ * Full-screen breaks: cover mode without early exits (left with the real 3 s emergency hold),
+ * then lock mode with a 2 s timer (can't be closed, then Done appears and ends it).
+ */
+function selfTestFullScreen(step, shots) {
+  const setFs = (fs) =>
+    scheduler.updateSettings(store.save({ ...store.data, fullScreen: { ...store.data.fullScreen, ...fs } }), new Date());
+  const move = {
+    kind: 'move',
+    title: 'Stand up and move: 3 min',
+    lines: ['Neck: slowly tilt ear to shoulder, 15 s each side.', 'Then sit back down.'],
+    sticky: false,
+    countdownSec: 180,
+    keepGoing: { posture: 'sit', minutes: 10 },
+  };
+  const main = () => breakWins.find((b) => b.primary);
+
+  setFs({ enabled: true, mode: 'cover', showDone: false, showSnooze: false });
+  showReminder(move);
+  return wait(1500)
+    .then(readBreak)
+    .then((ui) => {
+      step('full screen: covers every display', () => {
+        const n = screen.getAllDisplays().length;
+        if (breakWins.length !== n) throw new Error(`${breakWins.length} windows for ${n} displays`);
+        if (!breakWins.every((b) => b.win.isVisible() && b.win.isAlwaysOnTop())) throw new Error('not visible on top');
+        if (popupWin && !popupWin.isDestroyed() && popupWin.isVisible()) throw new Error('corner pop-up also showing');
+      });
+      step('full screen: cover without early exits', () => {
+        if (!ui || ui.done || ui.snooze || ui.keep || !ui.emergency) throw new Error(JSON.stringify(ui));
+        if (ui.title !== 'Stand up and move') throw new Error(`title "${ui.title}"`);
+      });
+      return capture(main().win, 'break-cover', shots);
+    })
+    .then(() =>
+      main().win.webContents.executeJavaScript(
+        `document.getElementById('emergency').dispatchEvent(new PointerEvent('pointerdown', { bubbles: true })); true`,
+      ),
+    )
+    .then(() => wait(EMERGENCY_HOLD_MS + 600))
+    .then(() => {
+      step('full screen: emergency hold ends it', () => {
+        if (breakWins.length) throw new Error('still on screen');
+      });
+      setFs({ mode: 'lock', showDone: true, showSnooze: true });
+      showReminder({ ...move, countdownSec: 2 });
+      return wait(900);
+    })
+    .then(readBreak)
+    .then((ui) => {
+      step('full screen: lock hides every early exit', () => {
+        if (!breakLocked) throw new Error('not locked');
+        if (!ui || ui.done || ui.snooze || !ui.emergency) throw new Error(JSON.stringify(ui));
+      });
+      main().win.close(); // Cmd+W / Alt+F4
+      step('full screen: lock ignores closing', () => {
+        if (!main() || main().win.isDestroyed()) throw new Error('window closed');
+      });
+      return capture(main().win, 'break-lock', shots).then(() => wait(2000));
+    })
+    .then(readBreak)
+    .then((ui) => {
+      step('full screen: unlocks when the timer ends', () => {
+        if (breakLocked) throw new Error('still locked');
+        if (!ui || !ui.done || ui.emergency) throw new Error(JSON.stringify(ui));
+      });
+      return capture(main().win, 'break-finished', shots);
+    })
+    .then(() => main().win.webContents.executeJavaScript(`document.getElementById('done').click(); true`))
+    .then(() => wait(500))
+    .then(() => {
+      step('full screen: Done ends it', () => {
+        if (breakWins.length) throw new Error('still on screen');
+      });
+      setFs({ enabled: false });
+    });
+}
+
 function runSelfTest() {
   const fs = require('fs');
   const report = { ok: false, steps: [] };
@@ -729,6 +933,7 @@ function runSelfTest() {
       .then(() => SELFTEST_SETUPS.reduce((p, t) => p.then(() => selfTestSetup(t, step, shots)), Promise.resolve()))
       .then(() => SELFTEST_TABS.reduce((p, tab) => p.then(() => selfTestTab(tab, step, shots)), Promise.resolve()))
       .then(() => selfTestUpdate(step, shots))
+      .then(() => selfTestFullScreen(step, shots))
       .catch((err) => report.steps.push({ name: 'settings interaction', ok: false, error: String(err) }))
       .then(() => capture(settingsWin, 'settings', shots))
       .catch((err) => report.steps.push({ name: 'capture', ok: false, error: String(err) }))

@@ -17,6 +17,10 @@ Runs quietly in the system tray (menu bar on macOS) on **Windows, macOS and Linu
 - **Working hours and days**, including shifts that run past midnight (e.g. 15:00 to 00:30)
 - **Knows when you step away**: no keyboard/mouse activity, a locked screen or sleep counts as a break and the timers restart
 - **Pop-up reminders** with a countdown, Done and Snooze (they still show in Do Not Disturb), or system notifications, or both
+- **Full-screen breaks** (optional, off by default): movement and long breaks can take over every display, with the
+  timer, the movement to do and why it helps. *Cover the screen* stays on top until you respond (Done and Snooze can be
+  hidden so you wait for the timer); *Lock until the timer ends* also comes back if you switch away. There's always an
+  emergency exit: hold *Emergency? Hold to skip* (or Esc) for 3 seconds
 - **Pause** for 30 min / 1 h / 2 h / the rest of the session from the tray menu
 - **Start at sign-in**
 - **Update check**: once a day BreakBuddy looks for a newer release on GitHub and tells you; you choose when to download it
@@ -25,7 +29,7 @@ Runs quietly in the system tray (menu bar on macOS) on **Windows, macOS and Linu
 
 All of it is configurable in the **Settings** window (tray icon → Settings…), in five tabs:
 **Setup** (your desk and movement cycle), **Schedule** (working hours, stepping away, end of day),
-**Breaks** (eyes, long breaks, meals), **Reminders** (pop-up or notification, chime) and **General** (start at sign-in, updates).
+**Breaks** (eyes, long breaks, meals), **Reminders** (pop-up, notification or full screen, chime) and **General** (start at sign-in, updates).
 
 ## Install
 
@@ -69,6 +73,7 @@ Code layout:
 
 - `src/scheduler.js`: all reminder timing logic, pure and unit-tested
 - `src/settings.js`: settings defaults, validation and storage (`settings.json` in the app's user-data folder)
+- `src/presentation.js`: how each reminder is shown (pop-up, notification, full screen; which buttons), unit-tested
 - `src/updates.js`: update-check rules (version order, which release to offer), unit-tested
 - `src/main.js`: Electron main process (tray, pop-ups, notifications, idle detection, the update request)
 - `src/renderer/`: the settings page and the pop-up

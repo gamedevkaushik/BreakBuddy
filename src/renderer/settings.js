@@ -60,6 +60,15 @@ function renderHints() {
   $('[data-test="stand"]').hidden = settings.setup !== 'sitStand';
   $('[data-test="move"]').textContent = settings.setup === 'standOnly' ? 'Rest' : 'Move';
 
+  const fs = settings.fullScreen;
+  $('#earlyExits').classList.toggle('off', fs.mode === 'lock');
+  $('#fsHint').textContent =
+    fs.mode === 'lock'
+      ? 'Locked breaks show only the timer and what to do; Done appears when the timer ends.'
+      : !fs.showDone && !fs.showSnooze
+        ? 'No early exits: you wait for the timer, then press Done.'
+        : '';
+
   const ss = settings.sitStand;
   const cyc = ss.sitMin + ss.standMin + ss.moveMin;
   $('#cycleHint').textContent = `One cycle is ${cyc} min: about ${Math.round((ss.standMin / cyc) * 100)}% of your time standing.`;

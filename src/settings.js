@@ -22,6 +22,14 @@ const DEFAULTS = Object.freeze({
   idle: { resetMin: 5, longBreakMin: 10 },
   workdayNudge: { enabled: true, hours: 9 },
   reminders: { style: 'popup', sound: true },
+  // Opt-in full-screen breaks. mode: 'cover' (stays on top until you respond) or 'lock' (until the timer ends).
+  fullScreen: {
+    enabled: false,
+    mode: 'cover',
+    kinds: { cycle: true, eyes: false, long: true, meal: false },
+    showDone: true,
+    showSnooze: true,
+  },
   startAtLogin: true,
   // Daily check for a newer release on GitHub (notify only; nothing is downloaded or sent about you).
   updates: { autoCheck: true },
@@ -128,6 +136,18 @@ function normalize(input) {
       hours: num(g('workdayNudge').hours, d.workdayNudge.hours, 1, 16),
     },
     reminders: { style, sound: bool(g('reminders').sound, d.reminders.sound) },
+    fullScreen: {
+      enabled: bool(g('fullScreen').enabled, d.fullScreen.enabled),
+      mode: ['cover', 'lock'].includes(g('fullScreen').mode) ? g('fullScreen').mode : d.fullScreen.mode,
+      kinds: Object.fromEntries(
+        Object.keys(d.fullScreen.kinds).map((k) => {
+          const kinds = g('fullScreen').kinds;
+          return [k, bool(kinds && typeof kinds === 'object' ? kinds[k] : undefined, d.fullScreen.kinds[k])];
+        }),
+      ),
+      showDone: bool(g('fullScreen').showDone, d.fullScreen.showDone),
+      showSnooze: bool(g('fullScreen').showSnooze, d.fullScreen.showSnooze),
+    },
     startAtLogin: bool(i.startAtLogin, d.startAtLogin),
     updates: { autoCheck: bool(g('updates').autoCheck, d.updates.autoCheck) },
   };
