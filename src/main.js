@@ -192,19 +192,52 @@ function correctPosture(posture) {
   refreshTray();
 }
 
+const SETUP_LABELS = {
+  sitStand: 'Sit-stand desk',
+  sitOnly: 'Sitting desk',
+  standOnly: 'Standing desk',
+  home: 'Home: sofa, bed or chair',
+};
+const WORD = { sit: 'Sitting', stand: 'Standing', move: 'Moving', rest: 'Resting' };
+
 function postureItems() {
   const posture = scheduler.posture();
   if (!posture || lastMode !== 'active') return [];
-  const mins = fmtMin(scheduler.postureMinutes(new Date()));
-  const items = [
-    { label: posture === 'sit' ? `Sitting · ${mins}` : 'Sitting', type: 'radio', checked: posture === 'sit', click: () => correctPosture('sit') },
-    { label: posture === 'stand' ? `Standing · ${mins}` : 'Standing', type: 'radio', checked: posture === 'stand', click: () => correctPosture('stand') },
-  ];
-  if (posture === 'move') items.unshift({ label: `Moving · ${mins}`, enabled: false });
-  const room = scheduler.keepGoingRoom(new Date());
-  if (posture !== 'move') {
+  const now = new Date();
+  const mins = fmtMin(scheduler.postureMinutes(now));
+  const items = [];
+  if (!scheduler.isSingle()) {
+    // Sit-stand desk: pick the real posture; undoes an ignored switch or switches now.
+    if (posture === 'move') items.push({ label: `Moving · ${mins}`, enabled: false });
+    for (const p of ['sit', 'stand']) {
+      items.push({
+        label: posture === p ? `${WORD[p]} · ${mins}` : WORD[p],
+        type: 'radio',
+        checked: posture === p,
+        click: () => correctPosture(p),
+      });
+    }
+  } else {
+    // One working posture: show it, undo an ignored break, or record a break taken early.
+    const work = scheduler.workPosture();
+    const brk = work === 'stand' ? 'rest' : 'move';
+    items.push({ label: `${WORD[posture]} · ${mins}`, enabled: false });
+    if (scheduler.undoablePosture() === work) {
+      items.push({ label: `I didn't ${brk}: still ${WORD[work].toLowerCase()}`, click: () => correctPosture(work) });
+    }
     items.push({
-      label: room > 0 ? `Keep ${posture === 'sit' ? 'sitting' : 'standing'} +${room} min` : `Max ${posture === 'sit' ? 'sitting' : 'standing'} time reached`,
+      label: work === 'stand' ? 'I just rested my legs' : 'I just moved',
+      click: () => {
+        if (scheduler.didMove(new Date())) dropCyclePopups();
+        refreshTray();
+      },
+    });
+  }
+  if (!scheduler.isBreakPhase()) {
+    const room = scheduler.keepGoingRoom(now);
+    const word = WORD[posture].toLowerCase();
+    items.push({
+      label: room > 0 ? `Keep ${word} +${room} min` : `Max ${word} time reached`,
       enabled: room > 0,
       click: () => {
         if (scheduler.keepGoing(room, new Date())) dropCyclePopups();
@@ -215,9 +248,29 @@ function postureItems() {
   return [...items, { type: 'separator' }];
 }
 
+/** Settings changed outside the settings window: keep its copy in step. */
+function pushSettingsToWindow(saved) {
+  if (settingsWin && !settingsWin.isDestroyed()) settingsWin.webContents.send('settings:changed', saved);
+}
+
+function switchSetup(setup) {
+  if (store.data.setup === setup) return;
+  const saved = store.save({ ...store.data, setup });
+  scheduler.updateSettings(saved, new Date());
+  dropCyclePopups();
+  pushSettingsToWindow(saved);
+  refreshTray();
+}
+
 function pauseFor(minutes) {
   scheduler.pause(new Date(Date.now() + minutes * 60000), new Date());
   refreshTray();
+}
+
+function todayMoves(s) {
+  const setup = store.data.setup;
+  if (setup === 'sitStand') return `${s.stand} stands`;
+  return `${s.move} ${setup === 'standOnly' ? 'rests' : 'moves'}`;
 }
 
 function buildMenu() {
@@ -228,7 +281,7 @@ function buildMenu() {
   return Menu.buildFromTemplate([
     ...lines.map((label) => ({ label, enabled: false })),
     { type: 'separator' },
-    { label: `Today: ${fmtMin(s.activeMin)} active, ${s.stand} stands, ${breaks} breaks`, enabled: false },
+    { label: `Today: ${fmtMin(s.activeMin)} active, ${todayMoves(s)}, ${breaks} breaks`, enabled: false },
     { type: 'separator' },
     ...postureItems(),
     {
@@ -262,6 +315,15 @@ function buildMenu() {
           ],
         },
     { type: 'separator' },
+    {
+      label: `Working at: ${SETUP_LABELS[store.data.setup]}`,
+      submenu: Object.entries(SETUP_LABELS).map(([id, label]) => ({
+        label,
+        type: 'radio',
+        checked: store.data.setup === id,
+        click: () => switchSetup(id),
+      })),
+    },
     { label: 'Settings…', click: () => openSettings() },
     { label: 'Show a test reminder', click: () => showReminder(sampleReminder('stand')) },
     { type: 'separator' },
@@ -341,8 +403,10 @@ ipcMain.handle('settings:get', () => ({
 }));
 
 ipcMain.handle('settings:save', (_e, next) => {
+  const before = store.data.setup;
   const saved = store.save({ ...next, firstRunDone: true });
   scheduler.updateSettings(saved, new Date());
+  if (saved.setup !== before) dropCyclePopups();
   applyStartAtLogin(app, saved.startAtLogin);
   lastMode = 'active';
   tick();
@@ -433,6 +497,20 @@ function runSelfTest() {
         });
       })
       .then(() => settingsWin.webContents.capturePage().then((img) => shots.push(['settings-bottom', img])))
+      .then(() =>
+        settingsWin.webContents.executeJavaScript(
+          `(() => { const r = document.querySelector('input[name="setup"][value="home"]'); r.checked = true; r.dispatchEvent(new Event('change')); window.scrollTo(0, 0); return true; })()`,
+        ),
+      )
+      .then(() => new Promise((r) => setTimeout(r, 1200)))
+      .then(() => {
+        step('setup switch applies', () => {
+          if (store.data.setup !== 'home') throw new Error(`setup is ${store.data.setup}`);
+          if (!scheduler.isSingle() || scheduler.posture() !== 'sit') throw new Error('scheduler not on the home cycle');
+          if (!buildMenu().items.some((i) => i.label === 'I just moved')) throw new Error('tray has no "I just moved"');
+        });
+      })
+      .then(() => settingsWin.webContents.capturePage().then((img) => shots.push(['settings-top-home', img])))
       .catch((err) => report.steps.push({ name: 'settings interaction', ok: false, error: String(err) }))
       .then(() => Promise.all([
       popupWin.webContents.capturePage().then((img) => shots.push(['popup', img])),

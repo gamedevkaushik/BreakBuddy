@@ -15,13 +15,15 @@ npm run dist:mac          # build .dmg on a Mac; dist:win / dist:linux on those 
 ```
 
 Headless smoke test (used in CI on Linux): `BREAKBUDDY_SELFTEST=/tmp/bbtest xvfb-run -a npx electron --no-sandbox --disable-gpu .`
-It opens the tray, a pop-up and the settings window, edits a setting through the UI, writes `report.json`
+It opens the tray, a pop-up and the settings window, edits a setting and switches the setup through the UI, writes `report.json`
 and screenshots into that folder, then exits 0/1.
 
 ## Layout
 
 - `src/scheduler.js`: **all timing logic**, pure (no Electron, no timers). `tick(now, idleSeconds)` returns the reminders to show.
-  Sit -> stand -> move cycle, 20-20-20 eye breaks (merged into the stand reminder when they coincide, deferred if a cycle
+  Movement cycle depends on `settings.setup`: `sitStand` sit -> stand -> move (`advanceSitStand`); the single-posture
+  setups `sitOnly` (sit -> move), `standOnly` (stand -> rest) and `home` (sit -> move) use `cycles.<setup>` (`advanceSingle`).
+  `sitStand.enabled` switches the cycle on/off for every setup; `sitStand.graceMin` is shared. Sit-stand cycle, 20-20-20 eye breaks (merged into the stand reminder when they coincide, deferred if a cycle
   reminder is <= 3 min away), long breaks, meals (once per working session, 30-min window), end-of-day nudge, working
   hours incl. overnight shifts (a shift belongs to the day it started), idle/sleep gaps reset timers, pause / pause for
   session / snooze. A new day (meals, nudge, totals) starts after off-hours, or at midnight when there are none.
@@ -39,7 +41,9 @@ and screenshots into that folder, then exits 0/1.
 - `src/autostart.js`: start at login (`setLoginItemSettings` on Windows/macOS, `~/.config/autostart/*.desktop` on Linux).
 - `src/preload.js`: the only bridge to renderers (`window.bb`), contextIsolation + sandbox on.
 - `src/renderer/`: `settings.*` (auto-saves on change, 400 ms debounce) and `popup.*` (countdown, Done, Snooze, chime via Web Audio).
-- `src/content.js`: stretch suggestions and posture tips (rotated in order).
+- `src/content.js`: movement and tip library, each item tagged with the setups it suits (`movesFor(setup)`,
+  `tipsFor(setup)`); rotated with a stride so the same body area doesn't repeat back to back. Standing-desk
+  movements give the legs a rest (no calf raises, squats, marching, lunges); floor movements are home-only.
 - `.github/workflows/`: `ci.yml` (tests on 3 OSes + Linux smoke test), `release.yml` (tag `v*` -> build all installers -> draft release).
 
 ## Conventions
@@ -53,7 +57,7 @@ and screenshots into that folder, then exits 0/1.
 
 ## Status (v1.0.0, Dec 2026)
 
-Done: everything above; 37 unit tests passing; smoke test passing on Linux.
+Done: everything above; 48 unit tests passing; smoke test passing on Linux.
 **macOS:** runs from source (`npm start`, Apple silicon, Dec 2026) and the tests pass there. Not yet checked on a Mac:
 the packaged build (`npm run dist:mac`), the notifications permission, start at sign-in.
 **Windows:** not yet run on a real machine (only CI unit tests).

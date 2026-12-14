@@ -3,10 +3,10 @@
 /*
  * Pure pop-up queue rules (no Electron). A newer reminder replaces an older one of the
  * same kind instead of queueing behind it, so ignored pop-ups never pile up.
- * Stand and move are two steps of the same cycle: the newer one supersedes the other.
+ * Stand, move and rest are steps of the same cycle: the newer one supersedes the other.
  */
 
-const SLOT = { stand: 'cycle', move: 'cycle' };
+const SLOT = { stand: 'cycle', move: 'cycle', rest: 'cycle' };
 
 function slot(reminder) {
   return SLOT[reminder.kind] || reminder.kind;

@@ -5,7 +5,7 @@
  * every few seconds and shows whatever reminders it returns.
  */
 
-const { STRETCHES, POSTURE_TIPS } = require('./content');
+const { movesFor, tipsFor } = require('./content');
 
 const MIN = 60 * 1000;
 
@@ -49,6 +49,17 @@ function sameJSON(a, b) {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
+/**
+ * Item n of a list, stepping through it with a stride that visits every item once per round,
+ * so movements for the same body part (listed together) don't come back to back.
+ */
+function rotate(list, n) {
+  const len = list.length;
+  const gcd = (a, b) => (b ? gcd(b, a % b) : a);
+  const stride = [7, 5, 3, 1].find((k) => gcd(k, len) === 1);
+  return list[(n * stride) % len];
+}
+
 function fmtMin(m) {
   const v = Math.max(0, Math.ceil(m));
   if (v >= 60) return `${Math.floor(v / 60)}h ${String(v % 60).padStart(2, '0')}m`;
@@ -79,7 +90,7 @@ class Scheduler {
       tipIdx: 0,
       stats: Scheduler.emptyStats(),
     };
-    this.enterPhase('sit', now);
+    this.enterPhase(this.workPosture(), now);
   }
 
   static emptyStats() {
@@ -91,10 +102,15 @@ class Scheduler {
     const prev = this.settings;
     const st = this.state;
     this.settings = settings;
-    const cycleKeys = (ss) => [ss.enabled, ss.sitMin, ss.standMin, ss.moveMin];
-    if (!sameJSON(cycleKeys(prev.sitStand), cycleKeys(settings.sitStand))) {
-      this.enterPhase('sit', now);
+    const cycleKeys = (c) => {
+      const ss = c.sitStand;
+      const single = c.setup === 'sitStand' ? null : [c.cycles[c.setup].workMin, c.cycles[c.setup].breakMin];
+      return [c.setup, ss.enabled, ss.sitMin, ss.standMin, ss.moveMin, single];
+    };
+    if (!sameJSON(cycleKeys(prev), cycleKeys(settings))) {
+      this.enterPhase(this.workPosture(), now);
       st.autoFrom = null;
+      this.dropSnoozedCycle();
     }
     if (!sameJSON(prev.eyes, settings.eyes)) st.lastEye = now;
     if (prev.longBreak.enabled !== settings.longBreak.enabled || prev.longBreak.everyMin !== settings.longBreak.everyMin) {
@@ -102,12 +118,47 @@ class Scheduler {
     }
   }
 
+  /** True for the setups with one working posture (sitting desk, standing desk, home). */
+  isSingle() {
+    return this.settings.setup !== 'sitStand';
+  }
+
+  /** The posture you work in between breaks. Sit-stand alternates and starts sitting. */
+  workPosture() {
+    return this.settings.setup === 'standOnly' ? 'stand' : 'sit';
+  }
+
+  /** Break phase of the single-posture setups. */
+  breakPhase() {
+    return this.settings.setup === 'standOnly' ? 'rest' : 'move';
+  }
+
+  isBreakPhase(phase = this.state.phase) {
+    return phase === 'move' || phase === 'rest';
+  }
+
+  singleCycle() {
+    return this.settings.cycles[this.settings.setup];
+  }
+
+  continueMin() {
+    return this.isSingle() ? this.singleCycle().continueMin : this.settings.sitStand.continueMin;
+  }
+
   phaseLen(phase) {
+    if (this.isSingle()) {
+      const c = this.singleCycle();
+      return phase === this.workPosture() ? c.workMin : c.breakMin;
+    }
     const ss = this.settings.sitStand;
     return { sit: ss.sitMin, stand: ss.standMin, move: ss.moveMin }[phase];
   }
 
   phaseMax(phase) {
+    if (this.isSingle()) {
+      const c = this.singleCycle();
+      return phase === this.workPosture() ? c.maxMin : c.breakMin;
+    }
     const ss = this.settings.sitStand;
     return { sit: ss.maxSitMin, stand: ss.maxStandMin, move: ss.moveMin }[phase];
   }
@@ -121,7 +172,7 @@ class Scheduler {
 
   reset(now, includeLong = false) {
     const st = this.state;
-    this.enterPhase('sit', now);
+    this.enterPhase(this.workPosture(), now);
     st.autoFrom = null;
     st.lastEye = now;
     if (includeLong) st.lastLong = now;
@@ -280,36 +331,7 @@ class Scheduler {
     // Sit / stand / move cycle
     let cycle = null;
     if (cfg.sitStand.enabled && now >= st.phaseDue) {
-      const ss = cfg.sitStand;
-      const spent = (now - st.phaseStart) / MIN;
-      if (st.phase === 'sit') {
-        const from = { phase: 'sit', start: st.phaseStart };
-        this.enterPhase('stand', now);
-        st.autoFrom = from;
-        st.stats.stand += 1;
-        const lines = [`Raise the desk and stand for ${ss.standMin} minutes.`];
-        if (spent >= ss.sitMin + 2) lines.unshift(`You've been sitting for ${fmtMin(spent)}.`);
-        cycle = { kind: 'stand', title: 'Time to stand', lines, sticky: true, keepGoing: this.keepGoingOffer(from, now) };
-      } else if (st.phase === 'stand') {
-        const from = { phase: 'stand', start: st.phaseStart };
-        this.enterPhase('move', now);
-        st.autoFrom = from;
-        st.stats.move += 1;
-        st.lastEye = now; // moving around rests the eyes too
-        const lines = [this.nextStretch(), 'Then lower the desk and sit.'];
-        if (spent >= ss.standMin + 2) lines.unshift(`You've been standing for ${fmtMin(spent)}.`);
-        cycle = {
-          kind: 'move',
-          title: `Move for ${ss.moveMin} minutes`,
-          lines,
-          sticky: false,
-          countdownSec: ss.moveMin * 60,
-          keepGoing: this.keepGoingOffer(from, now),
-        };
-      } else {
-        // move -> sit. autoFrom stays 'stand', so "I kept standing" still works after the move.
-        this.enterPhase('sit', now);
-      }
+      cycle = this.isSingle() ? this.advanceSingle(now) : this.advanceSitStand(now);
     }
 
     // 20-20-20, folded into a cycle reminder when they coincide
@@ -337,9 +359,83 @@ class Scheduler {
     return { reminders: out, mode: 'active' };
   }
 
+  /** Sit-stand desk: sit -> stand -> move -> sit. Returns the reminder to show, if any. */
+  advanceSitStand(now) {
+    const st = this.state;
+    const ss = this.settings.sitStand;
+    const spent = (now - st.phaseStart) / MIN;
+    if (st.phase === 'sit') {
+      const from = { phase: 'sit', start: st.phaseStart, counted: 'stand' };
+      this.enterPhase('stand', now);
+      st.autoFrom = from;
+      st.stats.stand += 1;
+      const lines = [`Raise the desk and stand for ${ss.standMin} minutes.`];
+      if (spent >= ss.sitMin + 2) lines.unshift(`You've been sitting for ${fmtMin(spent)}.`);
+      return { kind: 'stand', title: 'Time to stand', lines, sticky: true, keepGoing: this.keepGoingOffer(from, now) };
+    } else if (st.phase === 'stand') {
+      const from = { phase: 'stand', start: st.phaseStart, counted: 'move' };
+      this.enterPhase('move', now);
+      st.autoFrom = from;
+      st.stats.move += 1;
+      st.lastEye = now; // moving around rests the eyes too
+      const lines = [this.nextStretch(), 'Then lower the desk and sit.'];
+      if (spent >= ss.standMin + 2) lines.unshift(`You've been standing for ${fmtMin(spent)}.`);
+      return {
+        kind: 'move',
+        title: `Move for ${ss.moveMin} minutes`,
+        lines,
+        sticky: false,
+        countdownSec: ss.moveMin * 60,
+        keepGoing: this.keepGoingOffer(from, now),
+      };
+    } else {
+      // move -> sit. autoFrom stays 'stand', so "I kept standing" still works after the move.
+      this.enterPhase('sit', now);
+      return null;
+    }
+  }
+
+  /** Single-posture setups: work posture -> break (move or rest) -> work posture. */
+  advanceSingle(now) {
+    const st = this.state;
+    const setup = this.settings.setup;
+    const c = this.singleCycle();
+    const work = this.workPosture();
+    if (st.phase !== work) {
+      // Break over. autoFrom stays, so "I didn't move" still works afterwards.
+      this.enterPhase(work, now);
+      return null;
+    }
+    const spent = (now - st.phaseStart) / MIN;
+    const from = { phase: work, start: st.phaseStart, counted: 'move' };
+    const brk = this.breakPhase();
+    this.enterPhase(brk, now);
+    st.autoFrom = from;
+    st.stats.move += 1;
+    st.lastEye = now; // moving around rests the eyes too
+    const text = {
+      sitOnly: { title: `Stand up and move: ${c.breakMin} min`, after: 'Then sit back down.' },
+      home: { title: `Get up and move: ${c.breakMin} min`, after: 'When you sit back down, try a different spot or position.' },
+      standOnly: { title: `Rest your legs: ${c.breakMin} min`, before: 'Sit or perch if you can, or walk: take the weight off your feet.' },
+    }[setup];
+    const lines = [];
+    if (spent >= c.workMin + 2) lines.push(`You've been ${work === 'sit' ? 'sitting' : 'standing'} for ${fmtMin(spent)}.`);
+    if (text.before) lines.push(text.before);
+    lines.push(this.nextStretch());
+    if (text.after) lines.push(text.after);
+    return {
+      kind: brk,
+      title: text.title,
+      lines,
+      sticky: false,
+      countdownSec: c.breakMin * 60,
+      keepGoing: this.keepGoingOffer(from, now),
+    };
+  }
+
   cycleReminderWithin(now, minutes) {
     const st = this.state;
-    if (!this.settings.sitStand.enabled || st.phase === 'move') return false;
+    if (!this.settings.sitStand.enabled || this.isBreakPhase()) return false;
     return (st.phaseDue - now) / MIN <= minutes;
   }
 
@@ -347,10 +443,10 @@ class Scheduler {
   keepGoingOffer(from, now) {
     const room = Math.floor((from.start.getTime() + this.phaseMax(from.phase) * MIN - now.getTime()) / MIN);
     if (room < 1) return null;
-    return { posture: from.phase, minutes: Math.min(this.settings.sitStand.continueMin, room) };
+    return { posture: from.phase, minutes: Math.min(this.continueMin(), room) };
   }
 
-  /** Current posture as BreakBuddy believes it: 'sit' | 'stand' | 'move', or null when the cycle is off. */
+  /** Current posture as BreakBuddy believes it: 'sit' | 'stand' | 'move' | 'rest', or null when the cycle is off. */
   posture() {
     return this.settings.sitStand.enabled ? this.state.phase : null;
   }
@@ -369,19 +465,40 @@ class Scheduler {
   setPosture(posture, now = new Date()) {
     const cfg = this.settings;
     const st = this.state;
-    if (!cfg.sitStand.enabled || (posture !== 'sit' && posture !== 'stand') || st.phase === posture) return false;
-    this.dropSnoozedCycle();
+    if (!cfg.sitStand.enabled) return false;
+    const allowed = this.isSingle() ? [this.workPosture()] : ['sit', 'stand'];
+    if (!allowed.includes(posture)) return false;
     if (st.autoFrom && st.autoFrom.phase === posture) {
-      // Undo the counts for the switch that didn't happen.
-      if (posture === 'sit') st.stats.stand = Math.max(0, st.stats.stand - 1);
-      else st.stats.move = Math.max(0, st.stats.move - 1);
-      this.enterPhase(posture, now, st.autoFrom.start);
+      // Undo the switch that didn't happen, and its count.
+      const from = st.autoFrom;
+      this.dropSnoozedCycle();
+      st.stats[from.counted] = Math.max(0, st.stats[from.counted] - 1);
+      this.enterPhase(posture, now, from.start);
       const graceDue = new Date(now.getTime() + cfg.sitStand.graceMin * MIN);
       if (st.phaseDue < graceDue) st.phaseDue = graceDue;
-    } else {
-      if (posture === 'stand') st.stats.stand += 1;
-      this.enterPhase(posture, now);
+      st.autoFrom = null;
+      return true;
     }
+    if (st.phase === posture) return false;
+    this.dropSnoozedCycle();
+    if (posture === 'stand' && !this.isSingle()) st.stats.stand += 1;
+    this.enterPhase(posture, now);
+    st.autoFrom = null;
+    return true;
+  }
+
+  /** The posture the last automatic switch or break interrupted, if it can still be undone. */
+  undoablePosture() {
+    return this.state.autoFrom ? this.state.autoFrom.phase : null;
+  }
+
+  /** Single-posture setups, "I just moved / rested": count it and start the working posture again now. */
+  didMove(now = new Date()) {
+    const st = this.state;
+    if (!this.settings.sitStand.enabled) return false;
+    this.dropSnoozedCycle();
+    if (!this.isBreakPhase()) st.stats.move += 1; // a break in progress was already counted
+    this.enterPhase(this.workPosture(), now);
     st.autoFrom = null;
     return true;
   }
@@ -389,16 +506,16 @@ class Scheduler {
   /** Minutes "keep going" can add to the current posture right now (0 if none). */
   keepGoingRoom(now = new Date()) {
     const st = this.state;
-    if (!this.settings.sitStand.enabled || st.phase === 'move') return 0;
+    if (!this.settings.sitStand.enabled || this.isBreakPhase()) return 0;
     const cap = st.phaseStart.getTime() + this.phaseMax(st.phase) * MIN;
     const base = Math.max(st.phaseDue.getTime(), now.getTime());
-    return Math.max(0, Math.min(this.settings.sitStand.continueMin, Math.floor((cap - base) / MIN)));
+    return Math.max(0, Math.min(this.continueMin(), Math.floor((cap - base) / MIN)));
   }
 
   /** Stay in the current posture for up to `minutes` more, within the max limit. Returns the minutes added. */
-  keepGoing(minutes = this.settings.sitStand.continueMin, now = new Date()) {
+  keepGoing(minutes = this.continueMin(), now = new Date()) {
     const st = this.state;
-    if (!this.settings.sitStand.enabled || st.phase === 'move') return 0;
+    if (!this.settings.sitStand.enabled || this.isBreakPhase()) return 0;
     const cap = st.phaseStart.getTime() + this.phaseMax(st.phase) * MIN;
     const base = Math.max(st.phaseDue.getTime(), now.getTime());
     const due = Math.min(base + minutes * MIN, cap);
@@ -420,17 +537,17 @@ class Scheduler {
   }
 
   dropSnoozedCycle() {
-    this.state.snoozed = this.state.snoozed.filter((s) => s.reminder.kind !== 'stand' && s.reminder.kind !== 'move');
+    this.state.snoozed = this.state.snoozed.filter((s) => !['stand', 'move', 'rest'].includes(s.reminder.kind));
   }
 
   nextStretch() {
-    const s = STRETCHES[this.state.stretchIdx % STRETCHES.length];
+    const s = rotate(movesFor(this.settings.setup), this.state.stretchIdx);
     this.state.stretchIdx += 1;
     return s;
   }
 
   nextTip() {
-    const s = POSTURE_TIPS[this.state.tipIdx % POSTURE_TIPS.length];
+    const s = rotate(tipsFor(this.settings.setup), this.state.tipIdx);
     this.state.tipIdx += 1;
     return s;
   }
@@ -448,7 +565,9 @@ class Scheduler {
     if (mode === 'away') return ['Away: timers restart when you return'];
     const lines = [];
     if (cfg.sitStand.enabled) {
-      const next = { sit: 'Stand', stand: 'Move', move: 'Sit' }[st.phase];
+      const next = this.isSingle()
+        ? { sit: 'Move', stand: 'Rest', move: 'Sit', rest: 'Stand' }[st.phase]
+        : { sit: 'Stand', stand: 'Move', move: 'Sit' }[st.phase];
       lines.push(`${next} in ${fmtMin((st.phaseDue - now) / MIN)}`);
     }
     if (cfg.eyes.enabled) lines.push(`Eye break in ${fmtMin(cfg.eyes.everyMin - (now - st.lastEye) / MIN)}`);

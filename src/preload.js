@@ -8,6 +8,7 @@ contextBridge.exposeInMainWorld('bb', {
   saveSettings: (s) => ipcRenderer.invoke('settings:save', s),
   testReminder: (kind) => ipcRenderer.invoke('reminder:test', kind),
   openLink: (url) => ipcRenderer.invoke('link:open', url),
+  onSettingsChanged: (fn) => ipcRenderer.on('settings:changed', (_e, data) => fn(data)),
 
   // popup window
   onShow: (fn) => ipcRenderer.on('popup:show', (_e, data) => fn(data)),
