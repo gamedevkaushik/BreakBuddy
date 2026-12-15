@@ -73,13 +73,16 @@ on Linux `capturePage()` of a hidden window never settles.
   `settings.html`/`settings.js` (bind with `data-path="section.key"`), add a test.
 - `appId` is `io.github.breakbuddy` (also used as the Windows AppUserModelID in main.js; keep them in sync).
 
-## Status (v0.2.0, Dec 2026)
+## Status (v0.2.1, Dec 2026)
 
 Pre-1.0: versions stay 0.x (GitHub pre-releases) until the owner decides it's ready for a public 1.0.
 
 Done: everything above; 59 unit tests passing; smoke test passing on Linux.
-**macOS:** runs from source (`npm start`, Apple silicon, Dec 2026) and the tests pass there. Not yet checked on a Mac:
-the packaged build (`npm run dist:mac`), the notifications permission, start at sign-in.
+**macOS:** runs from source and packaged (Apple silicon, Dec 2026; the self-test passes in both). Not yet checked on a Mac:
+opening a downloaded copy past Gatekeeper, the notifications permission, start at sign-in.
+Mac builds are signed ad hoc (`mac.identity: "-"`), not with an Apple certificate. Don't remove it without a real one:
+Electron's own signature breaks when the app is packaged, and macOS then calls a downloaded copy "damaged" (v0.1.0 and the
+unpublished v0.2.0 had this). `release.yml` runs `codesign --verify` on both apps and fails the release if it's broken.
 **Windows:** not yet run on a real machine (only CI unit tests).
 
 Node: use 22 or 24 (`engines` in package.json). On Node 26, Electron's postinstall stops after extracting the first

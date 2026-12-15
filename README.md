@@ -38,7 +38,7 @@ Download the installer for your system from the [Releases](../../releases) page.
 | System | File | Notes |
 | --- | --- | --- |
 | Windows 10/11 | `BreakBuddy-Setup-x.y.z-x64.exe` (or `-arm64`) | Unsigned builds: on the SmartScreen warning click **More info → Run anyway**. |
-| macOS 11+ | `BreakBuddy-x.y.z-arm64.dmg` (Apple silicon) or `-x64.dmg` (Intel) | Unsigned builds: open it once with right-click → **Open**, or allow it in System Settings → Privacy & Security. |
+| macOS 12+ | `BreakBuddy-x.y.z-arm64.dmg` (Apple silicon) or `-x64.dmg` (Intel) | Unsigned builds: open it once with right-click → **Open**, or allow it in System Settings → Privacy & Security. |
 | Linux | `BreakBuddy-x.y.z-x86_64.AppImage` or `.deb` | AppImage: `chmod +x` and run. On GNOME, tray icons need the *AppIndicator* extension. |
 
 After installing, BreakBuddy opens its settings once. Set your working hours, close the window, and it keeps running from the tray.
