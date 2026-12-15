@@ -1,7 +1,7 @@
 {
   "name": "breakbuddy",
   "productName": "BreakBuddy",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Break reminders for long desk days: sit-stand cycles, 20-20-20 eye breaks, long breaks and meals.",
   "main": "src/main.js",
   "author": "BreakBuddy contributors",
@@ -44,6 +44,8 @@
       "target": [{ "target": "dmg", "arch": ["x64", "arm64"] }],
       "category": "public.app-category.healthcare-fitness",
       "icon": "build/icon.png",
+      "identity": "-",
+      "hardenedRuntime": false,
       "extendInfo": { "LSUIElement": true }
     },
     "dmg": { "artifactName": "BreakBuddy-${version}-${arch}.${ext}" },

@@ -36,7 +36,15 @@ jobs:
         env:
           # Unsigned builds by default. Add signing secrets here when you have them:
           # CSC_LINK / CSC_KEY_PASSWORD (Windows/macOS), APPLE_ID / APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID (notarization)
+          # On macOS also remove "identity": "-" (ad hoc signing) and "hardenedRuntime": false from package.json.
           CSC_IDENTITY_AUTO_DISCOVERY: false
+      # A broken signature makes macOS call a downloaded app "damaged", with no way to open it.
+      - name: Check the macOS app signatures
+        if: runner.os == 'macOS'
+        run: |
+          for app in dist/mac/BreakBuddy.app dist/mac-arm64/BreakBuddy.app; do
+            codesign --verify --deep --strict --verbose=2 "$app"
+          done
       - uses: actions/upload-artifact@v5
         with:
           name: breakbuddy-${{ runner.os }}
