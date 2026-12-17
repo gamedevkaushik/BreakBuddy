@@ -86,6 +86,8 @@ class Scheduler {
       autoFrom: null, // the posture the last automatic switch left, so "I kept sitting/standing" can undo it
       lastEye: now,
       lastLong: now,
+      lastWater: now,
+      lastOther: null, // when a reminder other than water last went on screen
       lastTick: now,
       pausedUntil: null,
       pausedForSession: false,
@@ -115,6 +117,7 @@ class Scheduler {
       eyes: 0,
       long: 0,
       meal: 0,
+      glasses: 0,
       away: 0,
       shown: emptyShown(),
       responses: emptyResponses(),
@@ -122,12 +125,25 @@ class Scheduler {
   }
 
   /** What the user did with a reminder on screen: done | snoozed | kept | skipped | auto. "Try one" samples don't count. */
-  recordResponse(reminder, outcome) {
+  recordResponse(reminder, outcome, now = new Date()) {
     if (!reminder || reminder.test || !OUTCOMES.includes(outcome)) return false;
     const r = this.state.stats.responses[reminder.kind];
     if (!r) return false;
     r[outcome] += 1;
+    if (reminder.kind === 'water' && outcome === 'done') this.drankWater(now);
     return true;
+  }
+
+  /** A glass of water, from the pop-up's "Drank a glass" or the tray. The next reminder is a full interval away. */
+  drankWater(now = new Date()) {
+    this.state.stats.glasses += 1;
+    this.state.lastWater = now;
+  }
+
+  /** Glasses so far today and the goal, or null when water reminders are off. */
+  water() {
+    const w = this.settings.water;
+    return w.enabled ? { glasses: this.state.stats.glasses, goal: w.goal } : null;
   }
 
   /** Today's record for the history, or null if nothing happened. */
@@ -165,6 +181,8 @@ class Scheduler {
         autoFrom: st.autoFrom ? { ...st.autoFrom, start: t(st.autoFrom.start) } : null,
         lastEye: t(st.lastEye),
         lastLong: t(st.lastLong),
+        lastWater: t(st.lastWater),
+        lastOther: t(st.lastOther),
         lastTick: t(st.lastTick),
         pausedUntil: t(st.pausedUntil),
         awaySince: t(st.awaySince),
@@ -198,6 +216,8 @@ class Scheduler {
         : null;
       st.lastEye = date(s.lastEye, now);
       st.lastLong = date(s.lastLong, now);
+      st.lastWater = date(s.lastWater, now);
+      st.lastOther = date(s.lastOther, null);
       st.lastTick = date(s.lastTick, now) > now ? now : date(s.lastTick, now);
       st.pausedUntil = date(s.pausedUntil, null);
       st.pausedForSession = s.pausedForSession === true;
@@ -260,6 +280,7 @@ class Scheduler {
     if (prev.longBreak.enabled !== settings.longBreak.enabled || prev.longBreak.everyMin !== settings.longBreak.everyMin) {
       st.lastLong = now;
     }
+    if (prev.water.enabled !== settings.water.enabled || prev.water.everyMin !== settings.water.everyMin) st.lastWater = now;
   }
 
   /** True for the setups with one working posture (sitting desk, standing desk, home). */
@@ -319,7 +340,10 @@ class Scheduler {
     this.enterPhase(this.workPosture(), now);
     st.autoFrom = null;
     st.lastEye = now;
-    if (includeLong) st.lastLong = now;
+    if (includeLong) {
+      st.lastLong = now;
+      st.lastWater = now; // a long break or meal is a chance to drink too
+    }
   }
 
   newShift(now, resetTimers = true) {
@@ -331,6 +355,7 @@ class Scheduler {
     st.wrapShown = false;
     st.pausedForSession = false;
     st.stats = Scheduler.emptyStats();
+    st.lastWater = now;
     if (resetTimers) this.reset(now, true);
   }
 
@@ -373,6 +398,7 @@ class Scheduler {
     // Count what goes on screen; a snoozed reminder coming back was already counted.
     for (const r of result.reminders) {
       if (!r.snoozed && r.kind in this.state.stats.shown) this.state.stats.shown[r.kind] += 1;
+      if (r.kind !== 'water') this.state.lastOther = now;
     }
     return result;
   }
@@ -436,6 +462,7 @@ class Scheduler {
     if (due.length) {
       st.snoozed = st.snoozed.filter((s) => s.due > now);
       out.push(...due.map((s) => ({ ...s.reminder, snoozed: true })));
+      if (due.some((s) => s.reminder.kind === 'water')) st.lastWater = now; // the next one is an interval after this
       return { reminders: out, mode: 'active' };
     }
 
@@ -515,7 +542,38 @@ class Scheduler {
     }
     if (cycle) out.push(cycle);
 
+    const water = this.waterReminder(now, out.length > 0);
+    if (water) out.push(water);
+
     return { reminders: out, mode: 'active' };
+  }
+
+  /**
+   * Water, every water.everyMin until the day's goal is reached. It waits rather than pile onto
+   * another reminder: not with one, within 3 minutes after one, or 3 minutes before a cycle reminder
+   * or during a movement break. Not while a snoozed one is still to come back.
+   */
+  waterReminder(now, othersNow) {
+    const w = this.settings.water;
+    const st = this.state;
+    if (!w.enabled || st.stats.glasses >= w.goal) return null;
+    if ((now - st.lastWater) / MIN < w.everyMin) return null;
+    if (st.snoozed.some((s) => s.reminder.kind === 'water')) return null; // a snoozed one is coming back
+    if (othersNow || (st.lastOther && (now - st.lastOther) / MIN < 3)) return null;
+    if (this.settings.sitStand.enabled && (this.isBreakPhase() || this.cycleReminderWithin(now, 3))) return null;
+    st.lastWater = now;
+    const left = w.goal - st.stats.glasses;
+    return {
+      kind: 'water',
+      title: 'Drink some water',
+      lines: [
+        st.stats.glasses ? `${st.stats.glasses} of ${w.goal} glasses so far today.` : `Your goal is ${w.goal} glasses today.`,
+        left === 1 ? 'One more for your goal.' : 'Keep a glass or bottle on the desk to make it easy.',
+      ],
+      sticky: false,
+      doneLabel: 'Drank a glass',
+      snoozeMin: 15,
+    };
   }
 
   /** Sit-stand desk: sit -> stand -> move -> sit. Returns the reminder to show, if any. */
@@ -728,6 +786,13 @@ class Scheduler {
     }
     if (cfg.eyes.enabled) lines.push(`Eye break in ${fmtMin(cfg.eyes.everyMin - (now - st.lastEye) / MIN)}`);
     if (cfg.longBreak.enabled) lines.push(`Long break in ${fmtMin(cfg.longBreak.everyMin - (now - st.lastLong) / MIN)}`);
+    if (cfg.water.enabled) {
+      lines.push(
+        st.stats.glasses >= cfg.water.goal
+          ? `Water: goal reached, ${st.stats.glasses} glasses`
+          : `Water in ${fmtMin(cfg.water.everyMin - (now - st.lastWater) / MIN)}`,
+      );
+    }
     return lines;
   }
 }

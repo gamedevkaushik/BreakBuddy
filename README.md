@@ -13,6 +13,8 @@ Runs quietly in the system tray (menu bar on macOS) on **Windows, macOS and Linu
 - **20-20-20 eye breaks**: every 20 minutes look about 6 m (20 ft) away for 20 seconds
 - **Long breaks**: a 10-minute break away from the desk every 2.5 hours
 - **Meal breaks** at the times you choose
+- **Water reminders**: every hour until you reach your daily goal (8 glasses by default). Click *Drank a glass* on the
+  reminder, or *I drank a glass of water* in the tray menu, to count one
 - **End-of-day nudge** after a set number of active hours
 - **Working hours and days**, including shifts that run past midnight (e.g. 15:00 to 00:30)
 - **Knows when you step away**: no keyboard/mouse activity, a locked screen or sleep counts as a break and the timers restart
@@ -24,17 +26,17 @@ Runs quietly in the system tray (menu bar on macOS) on **Windows, macOS and Linu
 - **Pause** for 30 min / 1 h / 2 h / the rest of the session from the tray menu
 - **Start at sign-in**
 - **Remembers your day**: today's totals and timers survive a restart, a crash or an update, and BreakBuddy keeps a
-  short summary of each day (active time, sitting and standing, and what you did with each reminder) for a year by
+  short summary of each day (active time, sitting and standing, glasses of water, and what you did with each reminder) for a year by
   default. It's a file on your computer; Settings → General sets how long to keep it or clears it
-- **Weekly and monthly reports** (Settings → History): active time per day, sitting vs standing, and how many breaks
-  you did, snoozed or let pass
+- **Weekly and monthly reports** (Settings → History): active time per day, sitting vs standing, water, and how many
+  breaks you did, snoozed or let pass
 - **Update check**: once a day BreakBuddy looks for a newer release on GitHub and tells you; you choose when to download it
 - Everything stays on your computer: no account, no tracking, no telemetry. The only network request is that update
   check, which asks GitHub for the list of releases, sends nothing about you, and can be turned off (Settings → General)
 
 All of it is configurable in the **Settings** window (tray icon → Settings…), in six tabs:
 **Setup** (your desk and movement cycle), **Schedule** (working hours, stepping away, end of day),
-**Breaks** (eyes, long breaks, meals), **Reminders** (pop-up, notification or full screen, chime), **History** (week and
+**Breaks** (eyes, long breaks, meals, water), **Reminders** (pop-up, notification or full screen, chime), **History** (week and
 month reports) and **General** (start at sign-in, updates, how long to keep history).
 
 ## Install
@@ -54,6 +56,7 @@ After installing, BreakBuddy opens its settings once. Set your working hours, cl
 Click (Windows/Linux) or open (macOS) the tray icon to see what's coming next and today's totals, and to:
 
 - **I just took a break**: restart all timers
+- **I drank a glass of water**: count a glass toward today's goal
 - **Pause / Resume reminders**
 - **Working at**: switch your setup
 - **Settings…**

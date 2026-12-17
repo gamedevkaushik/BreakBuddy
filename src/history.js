@@ -10,9 +10,10 @@ const path = require('path');
 
 /** What can happen to a reminder on screen. 'auto': it closed by itself when its time was up. */
 const OUTCOMES = ['done', 'snoozed', 'kept', 'skipped', 'auto'];
-const KINDS = ['stand', 'move', 'rest', 'eyes', 'long', 'meal', 'wrap'];
-// Counts of reminders shown (move also counts the standing desk's rest breaks), minutes, and wrap: the end-of-day nudge (0 or 1).
-const STAT_KEYS = ['activeMin', 'sitMin', 'standMin', 'stand', 'move', 'eyes', 'long', 'meal', 'away', 'wrap'];
+const KINDS = ['stand', 'move', 'rest', 'eyes', 'long', 'meal', 'water', 'wrap'];
+// Counts of reminders shown (move also counts the standing desk's rest breaks), minutes, glasses of water drunk,
+// and wrap: the end-of-day nudge (0 or 1).
+const STAT_KEYS = ['activeMin', 'sitMin', 'standMin', 'stand', 'move', 'eyes', 'long', 'meal', 'glasses', 'away', 'wrap'];
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -181,6 +182,7 @@ const REPORT_GROUPS = [
   { id: 'eyes', label: 'Eye breaks', kinds: ['eyes'] },
   { id: 'long', label: 'Long breaks', kinds: ['long'] },
   { id: 'meal', label: 'Meal breaks', kinds: ['meal'] },
+  { id: 'water', label: 'Water', kinds: ['water'] },
 ];
 
 /**
@@ -198,7 +200,15 @@ function report(days, kind, offset, today = new Date()) {
     const activeMin = d ? d.activeMin : 0;
     const sitMin = d ? Math.min(d.sitMin, activeMin) : 0;
     const standMin = d ? Math.min(d.standMin, activeMin - sitMin) : 0;
-    return { date, future: date > todayStr, activeMin, sitMin, standMin, otherMin: round1(Math.max(0, activeMin - sitMin - standMin)) };
+    return {
+      date,
+      future: date > todayStr,
+      activeMin,
+      sitMin,
+      standMin,
+      otherMin: round1(Math.max(0, activeMin - sitMin - standMin)),
+      glasses: d ? d.glasses : 0,
+    };
   });
   const inPeriod = p.dates.map((date) => byDate.get(date)).filter(Boolean);
   const sum = (f) => inPeriod.reduce((a, d) => a + f(d), 0);
@@ -210,6 +220,8 @@ function report(days, kind, offset, today = new Date()) {
     daysActive,
     avgActiveMin: daysActive ? round1(sum((d) => d.activeMin) / daysActive) : 0,
     away: sum((d) => d.away),
+    glasses: sum((d) => d.glasses),
+    avgGlasses: daysActive ? round1(sum((d) => d.glasses) / daysActive) : 0,
   };
   const groups = REPORT_GROUPS.map((g) => {
     const row = { id: g.id, label: g.label, shown: 0 };

@@ -13,6 +13,7 @@ function cfg(over = {}) {
   return normalize({
     workHours: { enabled: true, days: [1, 2, 3, 4, 5], start: '15:00', end: '00:30' },
     meals: [{ time: '19:00', label: 'Dinner' }],
+    water: { enabled: false }, // tested on its own in water.test.js
     ...over,
   });
 }
