@@ -83,7 +83,7 @@ opening a downloaded copy past Gatekeeper, the notifications permission, start a
 Mac builds are signed ad hoc (`mac.identity: "-"`), not with an Apple certificate. Don't remove it without a real one:
 Electron's own signature breaks when the app is packaged, and macOS then calls a downloaded copy "damaged" (v0.1.0 and the
 unpublished v0.2.0 had this). `release.yml` runs `codesign --verify` on both apps and fails the release if it's broken.
-**Windows:** the installed app runs on Windows 11 (Dec 2026, v0.2.1, reported by the owner).
+**Windows:** the installed v0.2.1 runs on a real Windows machine (Dec 2026, reported by the owner); it hit the Resume crash fixed in 0.2.2.
 
 Node: use 22 or 24 (`engines` in package.json). On Node 26, Electron's postinstall stops after extracting the first
 file of its zip without an error, leaving `node_modules/electron/dist` empty ("Electron failed to install correctly").
