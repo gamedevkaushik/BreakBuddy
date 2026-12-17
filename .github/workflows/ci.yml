@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [ubuntu-latest, windows-latest]
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -36,3 +36,31 @@ jobs:
           timeout 180 xvfb-run -a npx electron --no-sandbox --disable-gpu . || code=$?
           cat /tmp/bbtest/report.json || echo "no report (exit $code)"
           exit $code
+
+  # macOS runs on its own, first on an Apple silicon runner. GitHub often has none free
+  # ("The job was not acquired by Runner"), so if that run didn't pass, try an Intel Mac runner.
+  test-mac:
+    timeout-minutes: 20
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+
+  test-mac-intel-fallback:
+    needs: test-mac
+    if: ${{ always() && needs.test-mac.result != 'success' }}
+    timeout-minutes: 20
+    runs-on: macos-15-intel
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
