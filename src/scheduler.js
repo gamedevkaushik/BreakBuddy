@@ -6,7 +6,7 @@
  */
 
 const { movesFor, tipsFor } = require('./content');
-const { OUTCOMES, emptyResponses, dayString } = require('./history');
+const { OUTCOMES, KINDS, emptyShown, emptyResponses, dayString } = require('./history');
 
 const MIN = 60 * 1000;
 
@@ -106,7 +106,19 @@ class Scheduler {
 
   static emptyStats() {
     // Counts are reminders shown; responses say what happened to them (see history.js).
-    return { activeMin: 0, sitMin: 0, standMin: 0, stand: 0, move: 0, eyes: 0, long: 0, meal: 0, away: 0, responses: emptyResponses() };
+    return {
+      activeMin: 0,
+      sitMin: 0,
+      standMin: 0,
+      stand: 0,
+      move: 0,
+      eyes: 0,
+      long: 0,
+      meal: 0,
+      away: 0,
+      shown: emptyShown(),
+      responses: emptyResponses(),
+    };
   }
 
   /** What the user did with a reminder on screen: done | snoozed | kept | skipped | auto. "Try one" samples don't count. */
@@ -203,7 +215,11 @@ class Scheduler {
       const stats = Scheduler.emptyStats();
       const old = s.stats && typeof s.stats === 'object' ? s.stats : {};
       for (const k of Object.keys(stats)) {
-        if (k !== 'responses' && Number.isFinite(old[k]) && old[k] >= 0) stats[k] = old[k];
+        if (k !== 'responses' && k !== 'shown' && Number.isFinite(old[k]) && old[k] >= 0) stats[k] = old[k];
+      }
+      for (const kind of KINDS) {
+        const v = old.shown && old.shown[kind];
+        if (Number.isInteger(v) && v >= 0) stats.shown[kind] = v;
       }
       for (const kind of Object.keys(stats.responses)) {
         for (const o of OUTCOMES) {
@@ -353,6 +369,15 @@ class Scheduler {
 
   /** Returns { reminders: [...], mode } */
   tick(now = new Date(), idleSeconds = 0) {
+    const result = this.step(now, idleSeconds);
+    // Count what goes on screen; a snoozed reminder coming back was already counted.
+    for (const r of result.reminders) {
+      if (!r.snoozed && r.kind in this.state.stats.shown) this.state.stats.shown[r.kind] += 1;
+    }
+    return result;
+  }
+
+  step(now, idleSeconds) {
     const cfg = this.settings;
     const st = this.state;
     const out = [];

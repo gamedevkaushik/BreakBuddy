@@ -1,7 +1,7 @@
 {
   "name": "breakbuddy",
   "productName": "BreakBuddy",
-  "version": "0.2.2",
+  "version": "0.3.0",
   "description": "Break reminders for long desk days: sit-stand cycles, 20-20-20 eye breaks, long breaks and meals.",
   "main": "src/main.js",
   "author": "BreakBuddy contributors",

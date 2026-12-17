@@ -152,6 +152,7 @@ function showTab(name, focus = false) {
   }
   if (focus) tab.focus();
   window.scrollTo(0, 0);
+  if (tab.dataset.tab === 'history') loadReport();
   try {
     localStorage.setItem(TAB_KEY, tab.dataset.tab);
   } catch {
@@ -172,6 +173,226 @@ function wireTabs() {
       showTab(tabs[(next + tabs.length) % tabs.length].dataset.tab, true);
     });
   }
+}
+
+// ------------------------------------------------------------- history report
+
+const SVG = 'http://www.w3.org/2000/svg';
+const reportState = { kind: 'week', offset: 0 };
+
+function svg(tag, attrs = {}) {
+  const el = document.createElementNS(SVG, tag);
+  for (const [k, v] of Object.entries(attrs)) el.setAttribute(k, String(v));
+  return el;
+}
+
+function el(tag, text, cls) {
+  const e = document.createElement(tag);
+  if (text !== undefined) e.textContent = text;
+  if (cls) e.className = cls;
+  return e;
+}
+
+/** 0m, 45m, 3h 05m */
+function hm(min) {
+  const v = Math.round(min);
+  if (v < 60) return `${v}m`;
+  return `${Math.floor(v / 60)}h ${String(v % 60).padStart(2, '0')}m`;
+}
+
+function localDate(s) {
+  const [y, m, d] = s.split('-').map(Number);
+  return new Date(y, m - 1, d, 12);
+}
+
+const fmtDay = (s, opts) => localDate(s).toLocaleDateString(undefined, opts);
+const pct = (a, total) => (total > 0 ? `${Math.round((a / total) * 100)}%` : '');
+
+async function loadReport() {
+  const r = await window.bb.historyReport(reportState.kind, reportState.offset);
+  renderReport(r);
+}
+
+function renderReport(r) {
+  for (const b of $$('.seg button')) b.setAttribute('aria-pressed', String(b.dataset.kind === r.kind));
+  $('#periodLabel').textContent = r.label;
+  $('#prevPeriod').disabled = !r.hasEarlier;
+  $('#nextPeriod').disabled = !r.hasLater;
+  renderTiles(r);
+  renderChart(r);
+  renderDayTable(r);
+  renderResponses(r);
+}
+
+function tile(label, value, sub) {
+  const t = el('div', undefined, 'tile');
+  t.append(el('div', label, 'tl'), el('div', value, 'tv'), el('div', sub || '\u00a0', 'ts'));
+  return t;
+}
+
+function renderTiles(r) {
+  const t = r.totals;
+  const postures = t.sitMin + t.standMin;
+  const days = t.daysActive === 1 ? '1 day' : `${t.daysActive} days`;
+  $('#tiles').replaceChildren(
+    tile('Active time', hm(t.activeMin), t.daysActive ? `${hm(t.avgActiveMin)} a day on average, ${days}` : 'No activity yet'),
+    tile('Sitting', postures ? hm(t.sitMin) : '–', postures ? `${pct(t.sitMin, postures)} of sitting and standing` : ''),
+    tile('Standing', postures ? hm(t.standMin) : '–', postures ? `${pct(t.standMin, postures)} of sitting and standing` : ''),
+    tile('Breaks done', t.breaksShown ? `${t.breaksDone} of ${t.breaksShown}` : '–', 'movement, long and meal breaks'),
+  );
+}
+
+/** Column per day: sitting, standing and other active time stacked from the baseline. */
+function renderChart(r) {
+  const box = $('#chart');
+  const W = Math.max(320, box.clientWidth || 660);
+  const H = 190;
+  const m = { l: 34, r: 4, t: 8, b: 22 };
+  const pw = W - m.l - m.r;
+  const ph = H - m.t - m.b;
+  const maxMin = Math.max(60, ...r.rows.map((d) => d.activeMin));
+  const stepH = [1, 2, 3, 4, 6].find((s) => Math.ceil(maxMin / 60 / s) <= 4) || 6;
+  const topH = Math.ceil(maxMin / 60 / stepH) * stepH;
+  const y = (min) => m.t + ph - (min / (topH * 60)) * ph;
+  const root = svg('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `Active time per day, ${r.label}` });
+  for (let h = 0; h <= topH; h += stepH) {
+    root.append(svg('line', { x1: m.l, x2: W - m.r, y1: y(h * 60), y2: y(h * 60), class: h ? 'grid' : 'base' }));
+    const lab = svg('text', { x: m.l - 6, y: y(h * 60) + 4, class: 'axis', 'text-anchor': 'end' });
+    lab.textContent = `${h}h`;
+    root.append(lab);
+  }
+  const n = r.rows.length;
+  const band = pw / n;
+  const bw = Math.max(3, Math.min(28, band - 4));
+  const todayStr = r.rows.find((d) => !d.future && localDate(d.date).toDateString() === new Date().toDateString());
+  r.rows.forEach((d, i) => {
+    const x = m.l + i * band + (band - bw) / 2;
+    const parts = [
+      ['sit', d.sitMin],
+      ['stand', d.standMin],
+      ['other', d.otherMin],
+    ].filter(([, v]) => v > 0);
+    let base = 0;
+    parts.forEach(([cls, v], j) => {
+      const top = j === parts.length - 1;
+      const y0 = y(base);
+      const y1 = y(base + v);
+      const h = Math.max(1, y0 - y1 - (top ? 0 : 2)); // 2px surface gap between segments
+      const yy = y0 - h;
+      root.append(top ? svg('path', { d: roundedTop(x, yy, bw, h, Math.min(4, h, bw / 2)), class: `bar ${cls}` }) : svg('rect', { x, y: yy, width: bw, height: h, class: `bar ${cls}` }));
+      base += v;
+    });
+    const showLabel = r.kind === 'week' || [1, 5, 10, 15, 20, 25, 30].includes(localDate(d.date).getDate());
+    if (showLabel) {
+      const lab = svg('text', { x: x + bw / 2, y: H - 6, 'text-anchor': 'middle', class: `axis${d.future ? ' future' : ''}${todayStr === d ? ' today' : ''}` });
+      lab.textContent = r.kind === 'week' ? fmtDay(d.date, { weekday: 'short', day: 'numeric' }) : String(localDate(d.date).getDate());
+      root.append(lab);
+    }
+    if (!d.future) {
+      // Hover or focus a day for its numbers; the target is the whole column.
+      const hit = svg('rect', { x: m.l + i * band, y: m.t, width: band, height: ph, class: 'hit', tabindex: 0, 'aria-label': dayText(d).join(', ') });
+      const show = () => showTip(d, m.l + i * band + band / 2, y(d.activeMin), W);
+      hit.addEventListener('mouseenter', show);
+      hit.addEventListener('focus', show);
+      hit.addEventListener('mouseleave', hideTip);
+      hit.addEventListener('blur', hideTip);
+      root.append(hit);
+    }
+  });
+  const empty = !r.rows.some((d) => d.activeMin > 0);
+  box.replaceChildren(root);
+  if (empty) box.append(el('div', 'No activity recorded for this period.', 'chart-empty'));
+}
+
+function roundedTop(x, y, w, h, rad) {
+  return `M${x},${y + h}V${y + rad}Q${x},${y} ${x + rad},${y}H${x + w - rad}Q${x + w},${y} ${x + w},${y + rad}V${y + h}Z`;
+}
+
+function dayText(d) {
+  return [
+    fmtDay(d.date, { weekday: 'long', month: 'short', day: 'numeric' }),
+    `Active ${hm(d.activeMin)}`,
+    `Sitting ${hm(d.sitMin)}`,
+    `Standing ${hm(d.standMin)}`,
+    `Other ${hm(d.otherMin)}`,
+  ];
+}
+
+/** Above the column, centred on it, kept inside the chart. */
+function showTip(d, cx, barTop, W) {
+  const tip = $('#chartTip');
+  const [title, ...rest] = dayText(d);
+  tip.replaceChildren(el('b', title), ...rest.map((t) => el('div', t)));
+  tip.hidden = false;
+  const chart = $('#chart');
+  const left = chart.offsetLeft + Math.min(Math.max(cx - tip.offsetWidth / 2, 0), W - tip.offsetWidth);
+  tip.style.left = `${left}px`;
+  tip.style.top = `${chart.offsetTop + Math.max(0, barTop - tip.offsetHeight - 8)}px`;
+}
+
+function hideTip() {
+  $('#chartTip').hidden = true;
+}
+
+function renderDayTable(r) {
+  const head = el('tr');
+  for (const h of ['Day', 'Active', 'Sitting', 'Standing']) head.append(el('th', h));
+  const rows = r.rows.filter((d) => !d.future).map((d) => {
+    const tr = el('tr');
+    tr.append(el('td', fmtDay(d.date, { weekday: 'short', month: 'short', day: 'numeric' })), ...[d.activeMin, d.sitMin, d.standMin].map((v) => el('td', hm(v), 'n')));
+    return tr;
+  });
+  $('#dayTable').replaceChildren(el('thead'), el('tbody'));
+  $('#dayTable thead').append(head);
+  $('#dayTable tbody').append(...rows);
+}
+
+function renderResponses(r) {
+  const cols = [
+    ['shown', 'Shown'],
+    ['done', 'Done'],
+    ['auto', 'Closed by itself'],
+    ['snoozed', 'Snoozed'],
+    ['kept', 'Kept going'],
+    ['skipped', 'Skipped'],
+    ['noAnswer', 'No answer'],
+  ];
+  const groups = r.groups.filter((g) => g.shown + g.done + g.auto + g.snoozed + g.kept + g.skipped > 0);
+  const table = $('#respTable');
+  if (!groups.length) {
+    table.replaceChildren(el('caption', 'No reminders in this period.', 'hint'));
+    return;
+  }
+  const head = el('tr');
+  head.append(el('th', 'Reminder'), ...cols.map(([, h]) => el('th', h, 'n')));
+  const thead = el('thead');
+  thead.append(head);
+  const tbody = el('tbody');
+  for (const g of groups) {
+    const tr = el('tr');
+    tr.append(el('th', g.label), ...cols.map(([k]) => el('td', g[k] ? String(g[k]) : '–', 'n')));
+    tbody.append(tr);
+  }
+  table.replaceChildren(thead, tbody);
+}
+
+function wireReport() {
+  for (const b of $$('.seg button')) {
+    b.addEventListener('click', () => {
+      if (reportState.kind === b.dataset.kind) return;
+      reportState.kind = b.dataset.kind;
+      reportState.offset = 0;
+      loadReport();
+    });
+  }
+  $('#prevPeriod').addEventListener('click', () => {
+    reportState.offset -= 1;
+    loadReport();
+  });
+  $('#nextPeriod').addEventListener('click', () => {
+    reportState.offset = Math.min(0, reportState.offset + 1);
+    loadReport();
+  });
 }
 
 // ------------------------------------------------------------- history
@@ -297,6 +518,7 @@ function wire() {
   render();
   wire();
   wireTabs();
+  wireReport();
   let tab = 'setup';
   try {
     tab = new URLSearchParams(location.search).get('tab') || (data.firstRun ? 'setup' : localStorage.getItem(TAB_KEY)) || 'setup';
