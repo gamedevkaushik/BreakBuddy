@@ -480,7 +480,7 @@ function buildMenu() {
           label: 'Resume reminders',
           click: () => {
             scheduler.resume(new Date());
-            refreshTray();
+            tick(); // updates the mode (no longer 'paused') and the tray
           },
         }
       : {

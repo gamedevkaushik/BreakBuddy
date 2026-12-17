@@ -561,8 +561,9 @@ class Scheduler {
   status(now = new Date(), mode = 'active') {
     const cfg = this.settings;
     const st = this.state;
-    if (mode === 'paused' || this.isPaused()) {
-      if (st.pausedForSession) return ['Paused until the end of this session'];
+    // Our own pause state, not `mode`: right after Resume the caller's mode is still 'paused' until the next tick.
+    if (this.isPaused()) {
+      if (st.pausedForSession || !st.pausedUntil) return ['Paused until the end of this session'];
       const t = st.pausedUntil;
       return [`Paused until ${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`];
     }
