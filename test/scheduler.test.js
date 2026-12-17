@@ -291,3 +291,18 @@ test('limits are never shorter than the normal sit and stand time', () => {
   assert.equal(n.sitStand.maxSitMin, 90);
   assert.equal(n.sitStand.maxStandMin, 30);
 });
+
+test('status after Resume, before the next tick, does not crash and shows the schedule', () => {
+  // The tray passes the mode from its last tick; right after Resume that is still 'paused'.
+  for (const pauseIt of [(s, at) => s.pause(new Date(at.getTime() + 30 * 60000), at), (s, at) => s.pauseForSession(at)]) {
+    const s = new Scheduler(normalize({ workHours: { enabled: false } }), START);
+    pauseIt(s, START);
+    assert.equal(s.tick(START, 0).mode, 'paused');
+    s.resume(START);
+    let lines;
+    assert.doesNotThrow(() => {
+      lines = s.status(START, 'paused');
+    });
+    assert.ok(!lines.some((l) => l.startsWith('Paused')), JSON.stringify(lines));
+  }
+});
