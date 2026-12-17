@@ -174,6 +174,14 @@ function wireTabs() {
   }
 }
 
+// ------------------------------------------------------------- history
+
+function renderHistory(info) {
+  const el = $('#historyStatus');
+  if (!info || !info.days) el.textContent = 'No past days saved yet.';
+  else el.textContent = `${info.days} ${info.days === 1 ? 'day' : 'days'} saved, since ${new Date(`${info.since}T12:00`).toLocaleDateString()}.`;
+}
+
 // ------------------------------------------------------------- updates
 
 function renderUpdate(u) {
@@ -267,6 +275,7 @@ function wire() {
   $('#close').addEventListener('click', () => window.close());
 
   $('#checkNow').addEventListener('click', () => window.bb.checkUpdates());
+  $('#clearHistory').addEventListener('click', async () => renderHistory(await window.bb.clearHistory()));
   $('#getUpdate').addEventListener('click', () => window.bb.openUpdate());
 }
 
@@ -297,6 +306,7 @@ function wire() {
   showTab(tab);
   renderUpdate(data.updates);
   window.bb.onUpdateState(renderUpdate);
+  renderHistory(await window.bb.historyInfo());
   window.bb.onShowTab((t) => showTab(t));
   // The tray's "Working at" switch changes the setup while this window may be open.
   window.bb.onSettingsChanged((next) => {

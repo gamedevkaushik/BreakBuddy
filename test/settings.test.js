@@ -39,3 +39,12 @@ test('store round-trips and survives a corrupt file', () => {
   fs.writeFileSync(path.join(dir, 'settings.json'), '{oops');
   assert.deepEqual(s2.load(), normalize(null));
 });
+
+test('history.keepDays: defaults to a year, snaps to an offered choice', () => {
+  assert.equal(normalize(null).history.keepDays, 365);
+  assert.equal(normalize({ history: { keepDays: '730' } }).history.keepDays, 730);
+  assert.equal(normalize({ history: { keepDays: 400 } }).history.keepDays, 365);
+  assert.equal(normalize({ history: { keepDays: 5 } }).history.keepDays, 90);
+  assert.equal(normalize({ history: { keepDays: 99999 } }).history.keepDays, 1825);
+  assert.equal(normalize({ history: 'x' }).history.keepDays, 365);
+});

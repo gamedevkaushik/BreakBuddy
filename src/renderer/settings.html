@@ -244,6 +244,27 @@
           <button type="button" class="primary" id="getUpdate" hidden>Download</button>
         </div>
       </section>
+
+      <section class="card">
+        <div class="head"><h2>History</h2></div>
+        <p class="hint">BreakBuddy keeps a short summary of each day (active time, sitting and standing, and what you did with each
+          reminder) so today's totals survive a restart. It's kept in a file on this computer and never sent anywhere.</p>
+        <div class="row">
+          <label>Keep
+            <select data-path="history.keepDays">
+              <option value="90">3 months</option>
+              <option value="180">6 months</option>
+              <option value="365">1 year</option>
+              <option value="730">2 years</option>
+              <option value="1825">5 years</option>
+            </select>
+          </label>
+        </div>
+        <div class="row update-row">
+          <button type="button" class="ghost" id="clearHistory">Clear history…</button>
+          <span id="historyStatus" class="status" aria-live="polite"></span>
+        </div>
+      </section>
     </div>
   </main>
 

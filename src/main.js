@@ -5,6 +5,7 @@ const {
   app,
   BrowserWindow,
   Menu,
+  dialog,
   Notification,
   Tray,
   ipcMain,
@@ -18,6 +19,7 @@ const {
 const { Scheduler, fmtMin, breakCopy } = require('./scheduler');
 const { movesFor, tipsFor } = require('./content');
 const { SettingsStore, DEFAULTS } = require('./settings');
+const { HistoryStore, TodayStore } = require('./history');
 const { applyStartAtLogin } = require('./autostart');
 const { enqueue, slot } = require('./popupQueue');
 const { presentation, EMERGENCY_HOLD_MS } = require('./presentation');
@@ -41,6 +43,11 @@ if (process.platform === 'win32') app.setAppUserModelId('io.github.breakbuddy');
 
 let store;
 let scheduler;
+let history;
+let todayStore;
+let lastTodaySave = 0;
+let selfTestBoot = null; // what the self-test found at start-up (today.json from an earlier run)
+const TODAY_SAVE_MS = 60 * 1000;
 let firstRun = false;
 let tray = null;
 let settingsWin = null;
@@ -68,9 +75,59 @@ function tick() {
   const now = new Date();
   const { reminders, mode } = scheduler.tick(now, idleSeconds());
   lastMode = mode;
+  saveHistory(now);
   for (const r of reminders) showReminder(r);
   refreshTray();
 }
+
+// ------------------------------------------------------------------ history
+
+/** Finished days go into history.json; today's state is saved about once a minute and on quit. */
+function saveHistory(now = new Date(), force = false) {
+  try {
+    const closed = scheduler.takeClosedDays();
+    if (closed.length) history.add(closed, store.data.history.keepDays, now);
+    if (force || closed.length || Date.now() - lastTodaySave >= TODAY_SAVE_MS) {
+      todayStore.save(scheduler.snapshot(now));
+      lastTodaySave = Date.now();
+    }
+  } catch (err) {
+    console.error('Could not save the history:', err.message);
+  }
+}
+
+/** What the user did with the reminder on screen (not "Try one" samples). */
+function recordResponse(reminder, outcome) {
+  if (scheduler.recordResponse(reminder, outcome)) saveHistory(new Date(), true);
+}
+
+function historyInfo() {
+  const days = history.days;
+  return { days: days.length, since: days.length ? days[0].date : null };
+}
+
+/** "Clear history": past days and today's totals. Asks first, unless the self-test calls it. */
+async function clearHistory(ask = true) {
+  if (ask) {
+    const { response } = await dialog.showMessageBox(settingsWin && !settingsWin.isDestroyed() ? settingsWin : undefined, {
+      type: 'warning',
+      buttons: ['Cancel', 'Clear history'],
+      defaultId: 0,
+      cancelId: 0,
+      message: 'Clear your BreakBuddy history?',
+      detail: "This deletes every saved day and today's totals from this computer. It can't be undone.",
+    });
+    if (response !== 1) return historyInfo();
+  }
+  history.clear();
+  scheduler.clearToday();
+  saveHistory(new Date(), true);
+  refreshTray();
+  return historyInfo();
+}
+
+ipcMain.handle('history:info', () => historyInfo());
+ipcMain.handle('history:clear', () => clearHistory(true));
 
 // ------------------------------------------------------------------ updates
 
@@ -256,6 +313,7 @@ function closeBreakWindows() {
 
 ipcMain.on('break:skip', () => {
   console.log('Break skipped with the emergency exit');
+  recordResponse(currentReminder, 'skipped');
   nextPopup();
   refreshTray();
 });
@@ -336,16 +394,23 @@ function nextPopup() {
   present(currentReminder);
 }
 
-ipcMain.on('popup:done', () => nextPopup());
+ipcMain.on('popup:done', (_e, how) => {
+  recordResponse(currentReminder, how === 'auto' ? 'auto' : 'done');
+  nextPopup();
+});
 ipcMain.on('popup:snooze', (_e, minutes) => {
   if (currentReminder) {
+    recordResponse(currentReminder, 'snoozed');
     const { snoozed, ...rest } = currentReminder;
     scheduler.snooze(rest, Number(minutes) || 5, new Date());
   }
   nextPopup();
 });
 ipcMain.on('popup:keep', () => {
-  if (currentReminder) scheduler.continueFrom(currentReminder, new Date());
+  if (currentReminder) {
+    recordResponse(currentReminder, 'kept');
+    scheduler.continueFrom(currentReminder, new Date());
+  }
   nextPopup();
   refreshTray();
 });
@@ -644,7 +709,13 @@ app.whenReady().then(() => {
 
   store = new SettingsStore(app.getPath('userData'));
   store.load();
-  scheduler = new Scheduler(store.data, new Date());
+  history = new HistoryStore(app.getPath('userData'));
+  history.load();
+  todayStore = new TodayStore(app.getPath('userData'));
+  // Carry on with today after a restart, crash or update.
+  const saved = todayStore.load();
+  scheduler = Scheduler.restore(store.data, saved, new Date());
+  if (SELFTEST) selfTestBoot = { todayFound: Boolean(saved), savedAt: saved && saved.savedAt, shiftKey: scheduler.state.shiftKey };
   applyStartAtLogin(app, store.data.startAtLogin);
 
   powerMonitor.on('lock-screen', () => {
@@ -655,6 +726,8 @@ app.whenReady().then(() => {
     tick();
   });
   powerMonitor.on('resume', () => tick());
+  powerMonitor.on('suspend', () => saveHistory(new Date(), true));
+  powerMonitor.on('shutdown', () => saveHistory(new Date(), true));
 
   createTray();
   tick();
@@ -674,6 +747,7 @@ app.whenReady().then(() => {
 
 app.on('before-quit', () => {
   if (timer) clearInterval(timer);
+  if (scheduler && todayStore) saveHistory(new Date(), true);
 });
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -859,6 +933,52 @@ function selfTestFullScreen(step, shots) {
     });
 }
 
+/** History: a real Done click is recorded, today.json restores, a finished day reaches history.json, Settings shows it, Clear empties it. */
+async function selfTestHistory(step) {
+  const fs = require('fs');
+  const dir = app.getPath('userData');
+  scheduler.updateSettings(store.save({ ...store.data, fullScreen: { ...store.data.fullScreen, enabled: false } }), new Date());
+  const before = scheduler.state.stats.responses.stand.done;
+  showReminder({ kind: 'stand', title: 'Time to stand', lines: ['History self-test'], sticky: true });
+  await wait(800);
+  await popupWin.webContents.executeJavaScript(`document.getElementById('done').click()`);
+  await wait(500);
+  step('history: Done click recorded', () => {
+    const now = scheduler.state.stats.responses.stand.done;
+    if (now !== before + 1) throw new Error(`stand done ${before} -> ${now}`);
+  });
+  step('history: today.json restores today', () => {
+    const snap = JSON.parse(fs.readFileSync(path.join(dir, 'today.json'), 'utf8'));
+    const again = Scheduler.restore(store.data, snap, new Date());
+    if (again.state.stats.responses.stand.done !== before + 1) throw new Error('response not in today.json');
+    if (Math.abs(again.state.stats.activeMin - scheduler.state.stats.activeMin) > 1) throw new Error('active time not restored');
+  });
+  const y = new Date(Date.now() - 86400000);
+  const date = `${y.getFullYear()}-${String(y.getMonth() + 1).padStart(2, '0')}-${String(y.getDate()).padStart(2, '0')}`;
+  scheduler.state.closedDays.push({ date, setup: 'home', activeMin: 300, responses: { move: { done: 4 } } });
+  tick();
+  step('history: a finished day is saved', () => {
+    const file = JSON.parse(fs.readFileSync(path.join(dir, 'history.json'), 'utf8'));
+    const day = file.days.find((d) => d.date === date);
+    if (!day || day.activeMin !== 300 || day.responses.move.done !== 4) throw new Error(JSON.stringify(file.days));
+  });
+  openSettings('general');
+  await wait(800);
+  const status = await settingsWin.webContents.executeJavaScript(
+    `(async () => { renderHistory(await window.bb.historyInfo()); const s = document.querySelector('[data-path="history.keepDays"]'); s.value = '90'; s.dispatchEvent(new Event('input')); return document.getElementById('historyStatus').textContent; })()`,
+  );
+  await wait(1000);
+  step('history: Settings shows it and saves Keep', () => {
+    if (!status.startsWith('1 day saved')) throw new Error(`status: ${status}`);
+    if (store.data.history.keepDays !== 90) throw new Error(`keepDays ${store.data.history.keepDays}`);
+  });
+  await clearHistory(false);
+  step('history: Clear empties it', () => {
+    const file = JSON.parse(fs.readFileSync(path.join(dir, 'history.json'), 'utf8'));
+    if (file.days.length || scheduler.state.stats.responses.stand.done) throw new Error('not cleared');
+  });
+}
+
 function runSelfTest() {
   const fs = require('fs');
   const report = { ok: false, steps: [] };
@@ -868,6 +988,7 @@ function runSelfTest() {
     finished = true;
     for (const [name, img] of shots) fs.writeFileSync(path.join(SELFTEST, `${name}.png`), img.toPNG());
     report.status = scheduler.status(new Date(), lastMode);
+    report.boot = selfTestBoot;
     report.ok = report.steps.every((s) => s.ok);
     fs.writeFileSync(path.join(SELFTEST, 'report.json'), JSON.stringify(report, null, 2));
     app.exit(report.ok ? 0 : 1);
@@ -934,6 +1055,7 @@ function runSelfTest() {
       .then(() => SELFTEST_TABS.reduce((p, tab) => p.then(() => selfTestTab(tab, step, shots)), Promise.resolve()))
       .then(() => selfTestUpdate(step, shots))
       .then(() => selfTestFullScreen(step, shots))
+      .then(() => selfTestHistory(step))
       .catch((err) => report.steps.push({ name: 'settings interaction', ok: false, error: String(err) }))
       .then(() => capture(settingsWin, 'settings', shots))
       .catch((err) => report.steps.push({ name: 'capture', ok: false, error: String(err) }))

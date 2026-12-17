@@ -39,6 +39,13 @@ on Linux `capturePage()` of a hidden window never settles.
   posture counts from its real start (next reminder no sooner than `graceMin`), otherwise the switch starts now. Test anything here in `test/scheduler.test.js` with simulated time.
 - `src/settings.js`: defaults, `normalize()` (merges, clamps, rejects junk; always run user input through it), and
   `SettingsStore` (atomic write to `settings.json` in Electron's userData folder).
+- `src/history.js`: daily history, pure: one record per working day (`normalizeDay`, `addDay` merges a date, `prune` by
+  `history.keepDays`), `HistoryStore` (`history.json`) and `TodayStore` (`today.json`). The scheduler keeps today's
+  totals in `state.stats` (`sitMin`/`standMin`, counts of reminders shown, `responses[kind][done|snoozed|kept|skipped|auto]`),
+  closes a day into `state.closedDays` at `newShift()`, and `snapshot()` / `Scheduler.restore()` carry today across a
+  restart: the time the app wasn't running counts like sleep (short gap: timers carry on; long: they restart). main.js
+  saves `today.json` once a minute, on response, suspend and quit, and records responses from the pop-up / full-screen
+  buttons ('auto' = closed by itself). "Try one" samples (`test: true`) are never recorded. Tested in `test/history.test.js`.
 - `src/main.js`: Electron main process: tray + menu (rebuilt every 15 s tick), pop-up window queue, system notifications,
   idle via `powerMonitor.getSystemIdleTime()` plus lock-screen events, IPC handlers, first-run opens settings, self-test.
 - `src/popupQueue.js`: pure pop-up queue rules: a newer reminder replaces an older one of the same kind
@@ -77,7 +84,7 @@ on Linux `capturePage()` of a hidden window never settles.
 
 Pre-1.0: versions stay 0.x (GitHub pre-releases) until the owner decides it's ready for a public 1.0.
 
-Done: everything above; 60 unit tests passing; smoke test passing on Linux.
+Done: everything above; 72 unit tests passing; smoke test passing on Linux.
 **macOS:** runs from source and packaged (Apple silicon, Dec 2026; the self-test passes in both). Not yet checked on a Mac:
 opening a downloaded copy past Gatekeeper, the notifications permission, start at sign-in.
 Mac builds are signed ad hoc (`mac.identity: "-"`), not with an Apple certificate. Don't remove it without a real one:
@@ -96,6 +103,6 @@ scripts it hasn't approved (`npm install-scripts approve electron`).
 - Code signing: Windows certificate and Apple Developer ID + notarization (secrets go in `release.yml`) to remove
   SmartScreen / Gatekeeper warnings.
 - Auto-update (electron-updater against GitHub Releases).
-- Stats history / weekly summary; editable stretch list; hydration reminder; global shortcut to pause;
+- History part 2: a History tab in Settings with week and month reports (history.json is already kept). Then: editable stretch list; hydration reminder; global shortcut to pause;
   multi-monitor pop-up placement (currently primary display); localization.
 - GNOME needs the AppIndicator extension for tray icons; consider documenting a fallback.

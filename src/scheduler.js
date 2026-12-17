@@ -6,6 +6,7 @@
  */
 
 const { movesFor, tipsFor } = require('./content');
+const { OUTCOMES, emptyResponses, dayString } = require('./history');
 
 const MIN = 60 * 1000;
 
@@ -42,7 +43,7 @@ function shiftDayKey(settings, now) {
     const prev = (now.getDay() + 6) % 7;
     if (s > e && minuteOfDay(now) < e && wh.days.includes(prev)) d.setDate(d.getDate() - 1);
   }
-  return `${d.getFullYear()}-${d.getMonth() + 1}-${d.getDate()}`;
+  return dayString(d);
 }
 
 function sameJSON(a, b) {
@@ -98,12 +99,130 @@ class Scheduler {
       stretchIdx: 0,
       tipIdx: 0,
       stats: Scheduler.emptyStats(),
+      closedDays: [], // finished days waiting to go into the history
     };
     this.enterPhase(this.workPosture(), now);
   }
 
   static emptyStats() {
-    return { activeMin: 0, stand: 0, move: 0, eyes: 0, long: 0, meal: 0, away: 0 };
+    // Counts are reminders shown; responses say what happened to them (see history.js).
+    return { activeMin: 0, sitMin: 0, standMin: 0, stand: 0, move: 0, eyes: 0, long: 0, meal: 0, away: 0, responses: emptyResponses() };
+  }
+
+  /** What the user did with a reminder on screen: done | snoozed | kept | skipped | auto. "Try one" samples don't count. */
+  recordResponse(reminder, outcome) {
+    if (!reminder || reminder.test || !OUTCOMES.includes(outcome)) return false;
+    const r = this.state.stats.responses[reminder.kind];
+    if (!r) return false;
+    r[outcome] += 1;
+    return true;
+  }
+
+  /** Today's record for the history, or null if nothing happened. */
+  dayRecord() {
+    const st = this.state;
+    const s = st.stats;
+    if (!st.shiftKey || s.activeMin < 1) return null;
+    return { date: st.shiftKey, setup: this.settings.setup, ...s, wrap: st.wrapShown ? 1 : 0 };
+  }
+
+  /** Days that ended since the last call, for the history. */
+  takeClosedDays() {
+    const days = this.state.closedDays;
+    this.state.closedDays = [];
+    return days;
+  }
+
+  /** "Clear history": today's totals start again from zero. Timers are left alone. */
+  clearToday() {
+    this.state.stats = Scheduler.emptyStats();
+    this.state.closedDays = [];
+  }
+
+  /** Everything needed to carry on after a restart, crash or update, as plain JSON. */
+  snapshot(now = new Date()) {
+    const st = this.state;
+    const t = (d) => (d ? d.toISOString() : null);
+    return {
+      version: 1,
+      savedAt: now.toISOString(),
+      state: {
+        ...st,
+        phaseStart: t(st.phaseStart),
+        phaseDue: t(st.phaseDue),
+        autoFrom: st.autoFrom ? { ...st.autoFrom, start: t(st.autoFrom.start) } : null,
+        lastEye: t(st.lastEye),
+        lastLong: t(st.lastLong),
+        lastTick: t(st.lastTick),
+        pausedUntil: t(st.pausedUntil),
+        awaySince: t(st.awaySince),
+        snoozed: st.snoozed.map((s) => ({ due: t(s.due), reminder: s.reminder })),
+        mealsShown: [...st.mealsShown],
+      },
+    };
+  }
+
+  /**
+   * A scheduler that carries on from a snapshot. The time the app wasn't running counts like time
+   * asleep: a short gap (an update) keeps the timers, a long one restarts them, and a new day closes
+   * the old one into the history. Anything unreadable starts fresh.
+   */
+  static restore(settings, snap, now = new Date()) {
+    const fresh = new Scheduler(settings, now);
+    try {
+      if (!snap || snap.version !== 1 || !snap.state || typeof snap.state !== 'object') return fresh;
+      const s = snap.state;
+      const date = (v, def) => {
+        const d = v ? new Date(v) : null;
+        return d && !Number.isNaN(d.getTime()) ? d : def;
+      };
+      const st = fresh.state;
+      const phases = ['sit', 'stand', 'move', 'rest'];
+      if (phases.includes(s.phase)) st.phase = s.phase;
+      st.phaseStart = date(s.phaseStart, now);
+      st.phaseDue = date(s.phaseDue, now);
+      st.autoFrom = s.autoFrom && phases.includes(s.autoFrom.phase) && date(s.autoFrom.start, null)
+        ? { phase: s.autoFrom.phase, start: date(s.autoFrom.start), counted: s.autoFrom.counted === 'stand' ? 'stand' : 'move' }
+        : null;
+      st.lastEye = date(s.lastEye, now);
+      st.lastLong = date(s.lastLong, now);
+      st.lastTick = date(s.lastTick, now) > now ? now : date(s.lastTick, now);
+      st.pausedUntil = date(s.pausedUntil, null);
+      st.pausedForSession = s.pausedForSession === true;
+      st.offHours = s.offHours === true;
+      st.awaySince = date(s.awaySince, null);
+      st.snoozed = Array.isArray(s.snoozed)
+        ? s.snoozed.filter((x) => x && x.reminder && date(x.due, null)).map((x) => ({ due: date(x.due), reminder: x.reminder }))
+        : [];
+      st.shiftId = Number.isInteger(s.shiftId) ? s.shiftId : 0;
+      st.shiftKey = typeof s.shiftKey === 'string' ? s.shiftKey : null;
+      st.mealsShown = new Set(Array.isArray(s.mealsShown) ? s.mealsShown.filter((m) => typeof m === 'string') : []);
+      st.wrapShown = s.wrapShown === true;
+      st.stretchIdx = Number.isInteger(s.stretchIdx) ? s.stretchIdx : 0;
+      st.tipIdx = Number.isInteger(s.tipIdx) ? s.tipIdx : 0;
+      const stats = Scheduler.emptyStats();
+      const old = s.stats && typeof s.stats === 'object' ? s.stats : {};
+      for (const k of Object.keys(stats)) {
+        if (k !== 'responses' && Number.isFinite(old[k]) && old[k] >= 0) stats[k] = old[k];
+      }
+      for (const kind of Object.keys(stats.responses)) {
+        for (const o of OUTCOMES) {
+          const v = old.responses && old.responses[kind] && old.responses[kind][o];
+          if (Number.isInteger(v) && v >= 0) stats.responses[kind][o] = v;
+        }
+      }
+      st.stats = stats;
+      st.closedDays = Array.isArray(s.closedDays) ? s.closedDays : [];
+      // The setup may have changed in the meantime (a hand-edited settings file): its cycle starts again.
+      const allowed = fresh.isSingle() ? [fresh.workPosture(), fresh.breakPhase()] : ['sit', 'stand', 'move'];
+      if (!allowed.includes(st.phase)) {
+        fresh.enterPhase(fresh.workPosture(), now);
+        st.autoFrom = null;
+      }
+      return fresh;
+    } catch {
+      return new Scheduler(settings, now);
+    }
   }
 
   /** Apply new settings. Only the timers whose own settings changed restart. */
@@ -189,6 +308,8 @@ class Scheduler {
 
   newShift(now, resetTimers = true) {
     const st = this.state;
+    const record = this.dayRecord();
+    if (record) st.closedDays.push(record);
     st.shiftId += 1;
     st.mealsShown = new Set();
     st.wrapShown = false;
@@ -279,7 +400,11 @@ class Scheduler {
       this.reset(now, away >= cfg.idle.longBreakMin);
     }
 
-    st.stats.activeMin += Math.min(Math.max(gapMin, 0), 1.5);
+    // A gap of 3 min or more was time away (handled above), not time at the desk.
+    const activeGap = gapMin >= 3 ? 0 : Math.min(Math.max(gapMin, 0), 1.5);
+    st.stats.activeMin += activeGap;
+    if (cfg.sitStand.enabled && st.phase === 'sit') st.stats.sitMin += activeGap;
+    if (cfg.sitStand.enabled && st.phase === 'stand') st.stats.standMin += activeGap;
 
     // Snoozed reminders come back first.
     const due = st.snoozed.filter((s) => s.due <= now);
