@@ -63,6 +63,9 @@ let timer = null;
 // ---------------------------------------------------------------- reminders
 
 function idleSeconds() {
+  // The self-test acts as someone at the computer: on a machine nobody is touching, the real idle time
+  // would put BreakBuddy in "away" mode and hide the tray items it checks.
+  if (SELFTEST) return 0;
   if (lockedAt) return (Date.now() - lockedAt) / 1000;
   try {
     return powerMonitor.getSystemIdleTime();
@@ -1001,7 +1004,7 @@ async function selfTestHistory(step, shots) {
   });
   const shown = await settingsWin.webContents.executeJavaScript(
     `(async () => { document.querySelector('[data-tab="history"]').click(); await new Promise((r) => setTimeout(r, 600));
-      const hit = document.querySelector('#chart .hit:last-of-type'); hit.focus();
+      const hit = document.querySelector('#chart .hit:last-of-type'); hit.dispatchEvent(new MouseEvent('mouseenter'));
       return { tiles: [...document.querySelectorAll('.tile')].map((t) => t.innerText.replace(/\\s+/g, ' ')),
         days: document.querySelectorAll('#chart .hit').length, bars: document.querySelectorAll('#chart .bar').length,
         tip: document.getElementById('chartTip').innerText, rows: document.querySelectorAll('#respTable tbody tr').length }; })()`,
