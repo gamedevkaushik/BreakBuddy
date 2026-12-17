@@ -13,6 +13,9 @@ contextBridge.exposeInMainWorld('bb', {
   openUpdate: () => ipcRenderer.invoke('updates:open'),
   onShowTab: (fn) => ipcRenderer.on('settings:tab', (_e, tab) => fn(tab)),
   onUpdateState: (fn) => ipcRenderer.on('updates:state', (_e, data) => fn(data)),
+  historyInfo: () => ipcRenderer.invoke('history:info'),
+  clearHistory: () => ipcRenderer.invoke('history:clear'),
+  historyReport: (kind, offset) => ipcRenderer.invoke('history:report', kind, offset),
 
   // full-screen break (done / snooze / keepGoing are shared with the pop-up)
   onBreakShow: (fn) => ipcRenderer.on('break:show', (_e, data) => fn(data)),
@@ -20,7 +23,8 @@ contextBridge.exposeInMainWorld('bb', {
 
   // popup window
   onShow: (fn) => ipcRenderer.on('popup:show', (_e, data) => fn(data)),
-  done: () => ipcRenderer.send('popup:done'),
+  // how: 'auto' when the pop-up closed by itself at the end of its time
+  done: (how) => ipcRenderer.send('popup:done', how === 'auto' ? 'auto' : 'click'),
   snooze: (minutes) => ipcRenderer.send('popup:snooze', minutes),
   keepGoing: () => ipcRenderer.send('popup:keep'),
   resize: (height) => ipcRenderer.send('popup:resize', height),

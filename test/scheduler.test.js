@@ -170,9 +170,9 @@ test('changing the sit-stand timing restarts only that cycle', () => {
 
 test('shift day key: overnight tail belongs to the start day', () => {
   const c = cfg();
-  assert.equal(shiftDayKey(c, new Date(2026, 11, 2, 23, 0)), '2026-12-2');
-  assert.equal(shiftDayKey(c, new Date(2026, 11, 3, 0, 15)), '2026-12-2');
-  assert.equal(shiftDayKey(cfg({ workHours: { enabled: false } }), new Date(2026, 11, 3, 0, 15)), '2026-12-3');
+  assert.equal(shiftDayKey(c, new Date(2026, 11, 2, 23, 0)), '2026-12-02');
+  assert.equal(shiftDayKey(c, new Date(2026, 11, 3, 0, 15)), '2026-12-02');
+  assert.equal(shiftDayKey(cfg({ workHours: { enabled: false } }), new Date(2026, 11, 3, 0, 15)), '2026-12-03');
 });
 
 test('overnight shift stays one session across midnight', () => {

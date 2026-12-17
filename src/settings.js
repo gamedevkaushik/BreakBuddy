@@ -33,7 +33,12 @@ const DEFAULTS = Object.freeze({
   startAtLogin: true,
   // Daily check for a newer release on GitHub (notify only; nothing is downloaded or sent about you).
   updates: { autoCheck: true },
+  // Daily history (history.json, on this computer only): days older than keepDays are removed.
+  history: { keepDays: 365 },
 });
+
+/** The choices offered in Settings; anything else is moved to the nearest one. */
+const KEEP_DAYS = [90, 180, 365, 730, 1825];
 
 const SETUPS = ['sitStand', 'sitOnly', 'standOnly', 'home'];
 
@@ -51,6 +56,10 @@ function num(v, def, min, max) {
 
 function bool(v, def) {
   return typeof v === 'boolean' ? v : def;
+}
+
+function nearest(list, v) {
+  return list.reduce((best, x) => (Math.abs(x - v) < Math.abs(best - v) ? x : best), list[0]);
 }
 
 function time(v, def) {
@@ -150,6 +159,7 @@ function normalize(input) {
     },
     startAtLogin: bool(i.startAtLogin, d.startAtLogin),
     updates: { autoCheck: bool(g('updates').autoCheck, d.updates.autoCheck) },
+    history: { keepDays: nearest(KEEP_DAYS, num(g('history').keepDays, d.history.keepDays, 1, 100000)) },
   };
 }
 
@@ -178,4 +188,4 @@ class SettingsStore {
   }
 }
 
-module.exports = { DEFAULTS, SETUPS, normalize, SettingsStore };
+module.exports = { DEFAULTS, SETUPS, KEEP_DAYS, normalize, SettingsStore };

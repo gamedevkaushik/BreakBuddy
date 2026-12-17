@@ -68,13 +68,13 @@ function show({ reminder, sound }) {
         countdown = null;
         $('left').textContent = 'Done';
         if (sound) chime();
-        if (!reminder.sticky) autoClose = setTimeout(() => window.bb.done(), 8000);
+        if (!reminder.sticky) autoClose = setTimeout(() => window.bb.done('auto'), 8000);
       }
     };
     update();
     countdown = setInterval(update, 250);
   } else if (!reminder.sticky) {
-    autoClose = setTimeout(() => window.bb.done(), 60000);
+    autoClose = setTimeout(() => window.bb.done('auto'), 60000);
   }
 
   if (sound) chime();
