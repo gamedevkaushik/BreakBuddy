@@ -2,68 +2,69 @@ name: Release
 
 # Push a tag like v0.1.0 to build installers for Windows, macOS and Linux
 # and attach them to a draft GitHub Release. 0.x versions are marked as pre-releases.
+# Run it by hand (Actions -> Release -> Run workflow) to build without making a release.
 on:
   push:
     tags: ['v*']
   workflow_dispatch:
+    inputs:
+      skip_apple_silicon:
+        description: Skip the Apple silicon Mac build, to test the Intel fallback
+        type: boolean
+        default: false
 
 permissions:
   contents: write
 
 jobs:
-  build:
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - os: windows-latest
-            target: --win
-          - os: macos-latest
-            target: --mac
-          - os: ubuntu-latest
-            target: --linux
-    runs-on: ${{ matrix.os }}
-    steps:
-      - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 22
-          cache: npm
-      - run: npm ci
-      - run: npm test
-      - name: Build installers
-        run: npx electron-builder ${{ matrix.target }} --publish never
-        env:
-          # Unsigned builds by default. Add signing secrets here when you have them:
-          # CSC_LINK / CSC_KEY_PASSWORD (Windows/macOS), APPLE_ID / APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID (notarization)
-          # On macOS also remove "identity": "-" (ad hoc signing) and "hardenedRuntime": false from package.json.
-          CSC_IDENTITY_AUTO_DISCOVERY: false
-      # A broken signature makes macOS call a downloaded app "damaged", with no way to open it.
-      - name: Check the macOS app signatures
-        if: runner.os == 'macOS'
-        run: |
-          for app in dist/mac/BreakBuddy.app dist/mac-arm64/BreakBuddy.app; do
-            codesign --verify --deep --strict --verbose=2 "$app"
-          done
-      - uses: actions/upload-artifact@v5
-        with:
-          name: breakbuddy-${{ runner.os }}
-          path: |
-            dist/*.exe
-            dist/*.dmg
-            dist/*.AppImage
-            dist/*.deb
-          if-no-files-found: error
+  windows:
+    uses: ./.github/workflows/build.yml
+    with:
+      runner: windows-latest
+      target: --win
+
+  linux:
+    uses: ./.github/workflows/build.yml
+    with:
+      runner: ubuntu-latest
+      target: --linux
+
+  # Both Mac apps (Apple silicon and Intel) are built on one Mac, first on an Apple silicon runner.
+  mac:
+    if: ${{ !inputs.skip_apple_silicon }}
+    uses: ./.github/workflows/build.yml
+    with:
+      runner: macos-latest
+      target: --mac
+
+  # GitHub often has no Apple silicon runner free ("The job was not acquired by Runner"), so if that
+  # build didn't succeed, build the same installers on an Intel Mac runner instead.
+  mac-intel-fallback:
+    needs: mac
+    if: ${{ always() && needs.mac.result != 'success' }}
+    uses: ./.github/workflows/build.yml
+    with:
+      runner: macos-15-intel
+      target: --mac
 
   release:
-    needs: build
-    if: startsWith(github.ref, 'refs/tags/v')
+    needs: [windows, linux, mac, mac-intel-fallback]
+    if: >-
+      ${{ always() && startsWith(github.ref, 'refs/tags/v')
+      && needs.windows.result == 'success' && needs.linux.result == 'success'
+      && (needs.mac.result == 'success' || needs.mac-intel-fallback.result == 'success') }}
     runs-on: ubuntu-latest
     steps:
       - uses: actions/download-artifact@v5
         with:
           path: out
           merge-multiple: true
+      - name: Check every installer is there
+        run: |
+          ls -l out
+          for pattern in '*-arm64.dmg' '*-x64.dmg' 'BreakBuddy-Setup-*.exe' '*.AppImage' '*.deb'; do
+            ls out/$pattern >/dev/null || { echo "missing: $pattern"; exit 1; }
+          done
       - uses: softprops/action-gh-release@v2
         with:
           draft: true

@@ -1,0 +1,52 @@
+name: Build installers
+
+# Called by release.yml, once per system. Builds and checks the installers and uploads them as an artifact.
+on:
+  workflow_call:
+    inputs:
+      runner:
+        required: true
+        type: string
+      target:
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: ${{ inputs.runner }}
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - run: npm test
+      - name: Build installers
+        run: npx electron-builder ${{ inputs.target }} --publish never
+        env:
+          # Unsigned builds by default. Add signing secrets here when you have them:
+          # CSC_LINK / CSC_KEY_PASSWORD (Windows/macOS), APPLE_ID / APPLE_APP_SPECIFIC_PASSWORD / APPLE_TEAM_ID (notarization)
+          # On macOS also remove "identity": "-" (ad hoc signing) and "hardenedRuntime": false from package.json.
+          CSC_IDENTITY_AUTO_DISCOVERY: false
+      # A broken signature makes macOS call a downloaded app "damaged", with no way to open it.
+      - name: Check the macOS app signatures
+        if: runner.os == 'macOS'
+        run: |
+          for app in dist/mac/BreakBuddy.app dist/mac-arm64/BreakBuddy.app; do
+            codesign --verify --deep --strict --verbose=2 "$app"
+          done
+      - uses: actions/upload-artifact@v5
+        with:
+          # The runner's architecture is in the name, so the Apple silicon and Intel Mac builds never clash.
+          name: breakbuddy-${{ runner.os }}-${{ runner.arch }}
+          path: |
+            dist/*.exe
+            dist/*.dmg
+            dist/*.AppImage
+            dist/*.deb
+          if-no-files-found: error

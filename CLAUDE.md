@@ -61,7 +61,10 @@ on Linux `capturePage()` of a hidden window never settles.
 - `src/content.js`: movement and tip library, each item tagged with the setups it suits (`movesFor(setup)`,
   `tipsFor(setup)`); rotated with a stride so the same body area doesn't repeat back to back. Standing-desk
   movements give the legs a rest (no calf raises, squats, marching, lunges); floor movements are home-only.
-- `.github/workflows/`: `ci.yml` (tests on 3 OSes + Linux smoke test), `release.yml` (tag `v*` -> build all installers -> draft release).
+- `.github/workflows/`: `ci.yml` (tests on 3 OSes + Linux smoke test), `release.yml` (tag `v*` -> build all installers via
+  `build.yml` -> draft release). macOS runs first on an Apple silicon runner (`macos-latest`); GitHub often has none free, so
+  if that job doesn't succeed a fallback job runs the same thing on `macos-15-intel` (it still builds both Mac apps). Test the
+  fallback with Actions -> Release -> Run workflow, "Skip the Apple silicon Mac build" (a run by hand never makes a release).
 
 ## Conventions
 
