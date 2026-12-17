@@ -717,6 +717,9 @@ app.whenReady().then(() => {
 
   store = new SettingsStore(app.getPath('userData'));
   store.load();
+  // The self-test must behave the same whenever CI runs: no working-hours limit and no meal reminders, set before the
+  // first tick (a run in the default 13:00 lunch window used to get the lunch pop-up in the middle of its checks).
+  if (SELFTEST) store.save({ ...store.data, workHours: { ...store.data.workHours, enabled: false }, meals: [] });
   history = new HistoryStore(app.getPath('userData'));
   history.load();
   todayStore = new TodayStore(app.getPath('userData'));
@@ -1065,9 +1068,6 @@ function runSelfTest() {
       report.steps.push({ name, ok: false, error: String(err && err.stack ? err.stack : err) });
     }
   };
-  // The self-test must behave the same whenever CI happens to run: no working-hours limit, and no meal reminders
-  // (a run during the default 13:00 lunch window used to get the lunch pop-up in the middle of the checks).
-  scheduler.updateSettings(store.save({ ...store.data, workHours: { ...store.data.workHours, enabled: false }, meals: [] }), new Date());
   tick();
   step('tray', () => {
     if (!tray) throw new Error('no tray');
