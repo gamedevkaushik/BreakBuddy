@@ -163,3 +163,72 @@ test('clearToday: totals start again, timers untouched', () => {
   assert.equal(s.state.stats.activeMin, 0);
   assert.equal(s.state.phaseDue.getTime(), due);
 });
+
+// ------------------------------------------------------------------ reports
+
+const { period, report } = require('../src/history');
+
+test('shown: counts what goes on screen, not snoozed reminders coming back', () => {
+  const s = new Scheduler(cfg(), START);
+  run(s, 0, 21); // the first stand reminder at 20
+  assert.equal(s.state.stats.shown.stand, 1);
+  const [standUp] = run(s, 21, 21);
+  assert.equal(standUp, undefined);
+  s.snooze({ kind: 'stand', title: 'Time to stand', lines: [] }, 5, at(21));
+  const back = run(s, 21.5, 27).filter((e) => e.snoozed);
+  assert.equal(back.length, 1);
+  assert.equal(s.state.stats.shown.stand, 1);
+  const r = Scheduler.restore(cfg(), roundTrip(s, at(27)), at(27.5));
+  assert.equal(r.state.stats.shown.stand, 1);
+});
+
+test('period: weeks run Monday to Sunday, months are calendar months', () => {
+  const wed = new Date(2026, 11, 2, 15); // Wed 2 Dec 2026
+  const w = period('week', 0, wed);
+  assert.equal(w.from, '2026-11-30');
+  assert.equal(w.to, '2026-12-06');
+  assert.equal(w.dates.length, 7);
+  assert.equal(w.label, 'This week, Nov 30 – Dec 6');
+  assert.equal(period('week', -1, wed).label, 'Last week, Nov 23 – 29');
+  assert.equal(period('week', 0, new Date(2026, 11, 6, 23)).from, '2026-11-30'); // Sunday is the last day
+  const m = period('month', 0, wed);
+  assert.deepEqual([m.from, m.to, m.dates.length, m.label], ['2026-12-01', '2026-12-31', 31, 'December 2026']);
+  assert.deepEqual([period('month', -10, wed).from, period('month', -10, wed).to], ['2026-02-01', '2026-02-28']);
+  assert.equal(period('month', -12, wed).label, 'December 2025');
+});
+
+test('report: per-day rows, totals and what happened to each kind of reminder', () => {
+  const days = [
+    { date: '2026-11-20', activeMin: 100 }, // an earlier week
+    {
+      date: '2026-11-30',
+      activeMin: 400,
+      sitMin: 250,
+      standMin: 100,
+      away: 3,
+      shown: { stand: 10, move: 6, eyes: 8, long: 2 },
+      responses: { stand: { done: 6, kept: 2, snoozed: 1 }, move: { auto: 4, done: 1 }, eyes: { auto: 5 }, long: { done: 1, skipped: 1 } },
+    },
+    { date: '2026-12-01', activeMin: 200, sitMin: 300, standMin: 50, shown: { rest: 2 }, responses: { rest: { done: 2 } } },
+  ].map((d) => normalizeDay(d));
+  const r = report(days, 'week', 0, new Date(2026, 11, 2, 15));
+  assert.equal(r.rows.length, 7);
+  assert.deepEqual(r.rows[0], { date: '2026-11-30', future: false, activeMin: 400, sitMin: 250, standMin: 100, otherMin: 50 });
+  assert.deepEqual(r.rows[1], { date: '2026-12-01', future: false, activeMin: 200, sitMin: 200, standMin: 0, otherMin: 0 }); // never more than active
+  assert.equal(r.rows[2].activeMin, 0); // today, nothing yet
+  assert.equal(r.rows[3].future, true);
+  assert.equal(r.totals.activeMin, 600);
+  assert.equal(r.totals.daysActive, 2);
+  assert.equal(r.totals.avgActiveMin, 300);
+  assert.equal(r.totals.away, 3);
+  const g = Object.fromEntries(r.groups.map((x) => [x.id, x]));
+  assert.deepEqual([g.stand.shown, g.stand.done, g.stand.kept, g.stand.snoozed, g.stand.noAnswer], [10, 6, 2, 1, 2]);
+  assert.deepEqual([g.move.shown, g.move.auto, g.move.done, g.move.noAnswer], [8, 4, 3, 1]); // move + rest
+  assert.equal(g.eyes.noAnswer, 3);
+  assert.deepEqual([g.long.done, g.long.skipped, g.long.noAnswer], [1, 1, 0]);
+  assert.deepEqual([r.totals.breaksShown, r.totals.breaksDone], [10, 4]);
+  assert.equal(r.hasEarlier, true);
+  assert.equal(r.hasLater, false);
+  const empty = report([], 'month', -1, new Date(2026, 11, 2));
+  assert.deepEqual([empty.totals.activeMin, empty.totals.avgActiveMin, empty.hasEarlier, empty.hasLater], [0, 0, false, true]);
+});

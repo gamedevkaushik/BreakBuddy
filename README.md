@@ -26,13 +26,16 @@ Runs quietly in the system tray (menu bar on macOS) on **Windows, macOS and Linu
 - **Remembers your day**: today's totals and timers survive a restart, a crash or an update, and BreakBuddy keeps a
   short summary of each day (active time, sitting and standing, and what you did with each reminder) for a year by
   default. It's a file on your computer; Settings → General sets how long to keep it or clears it
+- **Weekly and monthly reports** (Settings → History): active time per day, sitting vs standing, and how many breaks
+  you did, snoozed or let pass
 - **Update check**: once a day BreakBuddy looks for a newer release on GitHub and tells you; you choose when to download it
 - Everything stays on your computer: no account, no tracking, no telemetry. The only network request is that update
   check, which asks GitHub for the list of releases, sends nothing about you, and can be turned off (Settings → General)
 
-All of it is configurable in the **Settings** window (tray icon → Settings…), in five tabs:
+All of it is configurable in the **Settings** window (tray icon → Settings…), in six tabs:
 **Setup** (your desk and movement cycle), **Schedule** (working hours, stepping away, end of day),
-**Breaks** (eyes, long breaks, meals), **Reminders** (pop-up, notification or full screen, chime) and **General** (start at sign-in, updates).
+**Breaks** (eyes, long breaks, meals), **Reminders** (pop-up, notification or full screen, chime), **History** (week and
+month reports) and **General** (start at sign-in, updates, how long to keep history).
 
 ## Install
 

@@ -12,6 +12,7 @@ const {
   nativeImage,
   net,
   powerMonitor,
+  nativeTheme,
   screen,
   shell,
 } = require('electron');
@@ -19,7 +20,7 @@ const {
 const { Scheduler, fmtMin, breakCopy } = require('./scheduler');
 const { movesFor, tipsFor } = require('./content');
 const { SettingsStore, DEFAULTS } = require('./settings');
-const { HistoryStore, TodayStore } = require('./history');
+const { HistoryStore, TodayStore, addDay, report } = require('./history');
 const { applyStartAtLogin } = require('./autostart');
 const { enqueue, slot } = require('./popupQueue');
 const { presentation, EMERGENCY_HOLD_MS } = require('./presentation');
@@ -127,6 +128,13 @@ async function clearHistory(ask = true) {
 }
 
 ipcMain.handle('history:info', () => historyInfo());
+// A week or month report; today's numbers so far are included.
+ipcMain.handle('history:report', (_e, kind, offset) => {
+  const today = scheduler.dayRecord();
+  const days = today ? addDay(history.days, today) : history.days;
+  const off = Math.max(-1000, Math.min(0, Math.round(Number(offset) || 0)));
+  return { ...report(days, kind === 'month' ? 'month' : 'week', off, new Date()), setup: store.data.setup };
+});
 ipcMain.handle('history:clear', () => clearHistory(true));
 
 // ------------------------------------------------------------------ updates
@@ -807,7 +815,7 @@ function selfTestSetup(t, step, shots) {
     });
 }
 
-const SELFTEST_TABS = ['setup', 'schedule', 'breaks', 'reminders', 'general'];
+const SELFTEST_TABS = ['setup', 'schedule', 'breaks', 'reminders', 'history', 'general'];
 
 /** Click a Settings tab: only its panel shows. */
 function selfTestTab(tab, step, shots) {
@@ -934,7 +942,7 @@ function selfTestFullScreen(step, shots) {
 }
 
 /** History: a real Done click is recorded, today.json restores, a finished day reaches history.json, Settings shows it, Clear empties it. */
-async function selfTestHistory(step) {
+async function selfTestHistory(step, shots) {
   const fs = require('fs');
   const dir = app.getPath('userData');
   scheduler.updateSettings(store.save({ ...store.data, fullScreen: { ...store.data.fullScreen, enabled: false } }), new Date());
@@ -953,9 +961,25 @@ async function selfTestHistory(step) {
     if (again.state.stats.responses.stand.done !== before + 1) throw new Error('response not in today.json');
     if (Math.abs(again.state.stats.activeMin - scheduler.state.stats.activeMin) > 1) throw new Error('active time not restored');
   });
-  const y = new Date(Date.now() - 86400000);
-  const date = `${y.getFullYear()}-${String(y.getMonth() + 1).padStart(2, '0')}-${String(y.getDate()).padStart(2, '0')}`;
+  // Made-up days (in the self-test's own folder) so the report has something to draw.
+  const ago = (n) => {
+    const y = new Date(Date.now() - n * 86400000);
+    return `${y.getFullYear()}-${String(y.getMonth() + 1).padStart(2, '0')}-${String(y.getDate()).padStart(2, '0')}`;
+  };
+  const date = ago(1);
   scheduler.state.closedDays.push({ date, setup: 'home', activeMin: 300, responses: { move: { done: 4 } } });
+  for (let n = 2; n <= 12; n += 1) {
+    const active = 240 + ((n * 47) % 200);
+    scheduler.state.closedDays.push({
+      date: ago(n),
+      setup: 'sitStand',
+      activeMin: active,
+      sitMin: Math.round(active * 0.6),
+      standMin: Math.round(active * 0.25),
+      shown: { stand: 9, move: 7, eyes: 10, long: 2, meal: 1 },
+      responses: { stand: { done: 6, kept: 2 }, move: { done: 3, auto: 3 }, eyes: { auto: 7 }, long: { done: 1, snoozed: 1 }, meal: { done: 1 } },
+    });
+  }
   tick();
   step('history: a finished day is saved', () => {
     const file = JSON.parse(fs.readFileSync(path.join(dir, 'history.json'), 'utf8'));
@@ -969,8 +993,42 @@ async function selfTestHistory(step) {
   );
   await wait(1000);
   step('history: Settings shows it and saves Keep', () => {
-    if (!status.startsWith('1 day saved')) throw new Error(`status: ${status}`);
+    if (!status.startsWith('12 days saved')) throw new Error(`status: ${status}`);
     if (store.data.history.keepDays !== 90) throw new Error(`keepDays ${store.data.history.keepDays}`);
+  });
+  const shown = await settingsWin.webContents.executeJavaScript(
+    `(async () => { document.querySelector('[data-tab="history"]').click(); await new Promise((r) => setTimeout(r, 600));
+      const hit = document.querySelector('#chart .hit:last-of-type'); hit.focus();
+      return { tiles: [...document.querySelectorAll('.tile')].map((t) => t.innerText.replace(/\\s+/g, ' ')),
+        days: document.querySelectorAll('#chart .hit').length, bars: document.querySelectorAll('#chart .bar').length,
+        tip: document.getElementById('chartTip').innerText, rows: document.querySelectorAll('#respTable tbody tr').length }; })()`,
+  );
+  await capture(settingsWin, 'history-week', shots);
+  const month = await settingsWin.webContents.executeJavaScript(
+    `(async () => { document.querySelector('.seg [data-kind="month"]').click(); await new Promise((r) => setTimeout(r, 600));
+      document.activeElement.blur();
+      return { label: document.getElementById('periodLabel').textContent, columns: document.querySelectorAll('#chart .hit').length }; })()`,
+  );
+  await capture(settingsWin, 'history-month', shots);
+  // Hover a column (the tooltip), and the same view in light mode.
+  const tip = await settingsWin.webContents.executeJavaScript(
+    `(async () => { const hits = document.querySelectorAll('#chart .hit'); hits[hits.length - 2].dispatchEvent(new MouseEvent('mouseenter'));
+      await new Promise((r) => setTimeout(r, 200)); const t = document.getElementById('chartTip'); return { hidden: t.hidden, text: t.innerText }; })()`,
+  );
+  await capture(settingsWin, 'history-tooltip', shots);
+  nativeTheme.themeSource = 'light';
+  await wait(500);
+  await capture(settingsWin, 'history-month-light', shots);
+  nativeTheme.themeSource = 'system';
+  step('history: hovering a day shows its numbers', () => {
+    if (tip.hidden || !/Sitting \d/.test(tip.text)) throw new Error(JSON.stringify(tip));
+  });
+  step('history: the History tab shows a report', () => {
+    if (shown.tiles.length !== 4 || !shown.tiles[0].startsWith('Active time')) throw new Error(JSON.stringify(shown.tiles));
+    if (shown.days < 1 || shown.bars < 1) throw new Error(`days ${shown.days}, bars ${shown.bars}`);
+    if (!/Active \d/.test(shown.tip)) throw new Error(`tooltip: ${shown.tip}`);
+    if (shown.rows < 1) throw new Error('no reminder rows');
+    if (!/\d{4}$/.test(month.label) || month.columns < 1) throw new Error(JSON.stringify(month));
   });
   await clearHistory(false);
   step('history: Clear empties it', () => {
@@ -1055,7 +1113,7 @@ function runSelfTest() {
       .then(() => SELFTEST_TABS.reduce((p, tab) => p.then(() => selfTestTab(tab, step, shots)), Promise.resolve()))
       .then(() => selfTestUpdate(step, shots))
       .then(() => selfTestFullScreen(step, shots))
-      .then(() => selfTestHistory(step))
+      .then(() => selfTestHistory(step, shots))
       .catch((err) => report.steps.push({ name: 'settings interaction', ok: false, error: String(err) }))
       .then(() => capture(settingsWin, 'settings', shots))
       .catch((err) => report.steps.push({ name: 'capture', ok: false, error: String(err) }))
