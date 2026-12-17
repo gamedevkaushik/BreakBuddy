@@ -20,7 +20,7 @@ setup switches from the tray, shows its cycle reminder in the real pop-up and un
 Settings tab, runs a full-screen break in cover mode (left with the real emergency hold) and in lock mode (can't be
 closed, unlocks when its timer ends), and feeds a made-up release list to the update check (it never goes online). It writes `report.json`
 and screenshots into that folder, then exits 0/1 (fails itself after 90 s). It keeps its settings in `<folder>/userdata`,
-never the real install's, with working hours off so it passes at any time of day. Only screenshot visible windows:
+never the real install's, with working hours and meal reminders off so it passes at any time of day. Only screenshot visible windows:
 on Linux `capturePage()` of a hidden window never settles.
 
 ## Layout

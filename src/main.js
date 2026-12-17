@@ -1065,8 +1065,9 @@ function runSelfTest() {
       report.steps.push({ name, ok: false, error: String(err && err.stack ? err.stack : err) });
     }
   };
-  // Reminders must be active whenever CI happens to run: no working-hours limit in the self-test's own settings.
-  scheduler.updateSettings(store.save({ ...store.data, workHours: { ...store.data.workHours, enabled: false } }), new Date());
+  // The self-test must behave the same whenever CI happens to run: no working-hours limit, and no meal reminders
+  // (a run during the default 13:00 lunch window used to get the lunch pop-up in the middle of the checks).
+  scheduler.updateSettings(store.save({ ...store.data, workHours: { ...store.data.workHours, enabled: false }, meals: [] }), new Date());
   tick();
   step('tray', () => {
     if (!tray) throw new Error('no tray');
