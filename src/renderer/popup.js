@@ -40,6 +40,18 @@ function clearTimers() {
   autoClose = null;
 }
 
+/**
+ * Ask for a window as tall as the content. Measured without the card's min-height (100vh): the window may still
+ * have the size of the pop-up before this one.
+ */
+function fit() {
+  const card = $('card');
+  card.style.minHeight = '0';
+  const height = card.scrollHeight;
+  card.style.minHeight = '';
+  window.bb.resize(height);
+}
+
 function show({ reminder, sound, elapsedSec = 0 }) {
   clearTimers();
   mini = Boolean(reminder.mini);
@@ -70,7 +82,7 @@ function show({ reminder, sound, elapsedSec = 0 }) {
       }),
     );
     if (!reminder.sticky) autoClose = setTimeout(() => window.bb.done('auto'), 60000);
-    requestAnimationFrame(() => window.bb.resize(document.getElementById('card').scrollHeight));
+    requestAnimationFrame(fit);
     return;
   }
   $('title').textContent = reminder.title + (reminder.snoozed ? ' (snoozed)' : '');
@@ -124,10 +136,11 @@ function show({ reminder, sound, elapsedSec = 0 }) {
   }
 
   if (sound) chime();
-  requestAnimationFrame(() => window.bb.resize(document.getElementById('card').scrollHeight));
+  requestAnimationFrame(fit);
 }
 
 window.bb.onShow(show);
+window.addEventListener('resize', fit); // a new width can wrap the text differently
 $('done').addEventListener('click', () => {
   clearTimers();
   window.bb.done();

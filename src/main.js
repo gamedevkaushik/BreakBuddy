@@ -976,7 +976,7 @@ app.whenReady().then(() => {
 
   createTray();
   tick();
-  timer = setInterval(tick, TICK_MS);
+  if (!SELFTEST) timer = setInterval(tick, TICK_MS); // the self-test ticks by hand, or one lands in the middle of a step
 
   // First automatic update check a minute after start, then daily.
   lastUpdateAttempt = Date.now() - DAY_MS + 60 * 1000;
@@ -1432,6 +1432,13 @@ async function selfTestCalls(step, shots) {
     if (JSON.stringify(standAsk) !== JSON.stringify({ title: 'Time to stand?', info: 'Sitting for 25m', buttons: ['Standing', 'Still sitting'], fits: true })) throw new Error(JSON.stringify(standAsk));
     if (miniW > 260 || miniH > 90) throw new Error(`${miniW} x ${miniH}`);
     if (scheduler.posture() !== 'sit') throw new Error(`posture ${scheduler.posture()} before the answer`);
+  });
+  // Measured in a window still as tall as the pop-up before it, it must not stay that tall.
+  popupWin.setSize(250, 300);
+  await wait(400);
+  const [, shrunk] = popupWin.getSize();
+  step('calls: the tiny pop-up is as tall as its content, not as the window before it', () => {
+    if (shrunk > 90) throw new Error(`${shrunk} px tall`);
   });
   await capture(popupWin, 'popup-call-stand', shots);
   await press('stand');
