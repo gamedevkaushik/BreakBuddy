@@ -10,10 +10,12 @@ const path = require('path');
 
 /** What can happen to a reminder on screen. 'auto': it closed by itself when its time was up. */
 const OUTCOMES = ['done', 'snoozed', 'kept', 'skipped', 'auto'];
-const KINDS = ['stand', 'move', 'rest', 'eyes', 'long', 'meal', 'water', 'wrap'];
+// 'sit' and 'posture' are the tiny pop-ups in a call: "Time to sit?" and "Sitting or standing?".
+const KINDS = ['stand', 'move', 'rest', 'eyes', 'long', 'meal', 'water', 'wrap', 'sit', 'posture'];
 // Counts of reminders shown (move also counts the standing desk's rest breaks), minutes, glasses of water drunk,
-// and wrap: the end-of-day nudge (0 or 1).
-const STAT_KEYS = ['activeMin', 'sitMin', 'standMin', 'callMin', 'stand', 'move', 'eyes', 'long', 'meal', 'glasses', 'calls', 'away', 'wrap'];
+// and wrap: the end-of-day nudge (0 or 1). Time in calls has its own minutes (callSit + callStand + callOther), apart from
+// sitMin and standMin. callMin is all of it; days from 0.4.0 have only callMin, with the calls inside sitMin and standMin.
+const STAT_KEYS = ['activeMin', 'sitMin', 'standMin', 'callMin', 'callSitMin', 'callStandMin', 'callOtherMin', 'breakMin', 'stand', 'move', 'eyes', 'long', 'meal', 'glasses', 'calls', 'away', 'wrap'];
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -183,6 +185,7 @@ const REPORT_GROUPS = [
   { id: 'long', label: 'Long breaks', kinds: ['long'] },
   { id: 'meal', label: 'Meal breaks', kinds: ['meal'] },
   { id: 'water', label: 'Water', kinds: ['water'] },
+  { id: 'posture', label: 'Sit or stand, in calls', kinds: ['sit', 'posture'] },
 ];
 
 /**
@@ -200,16 +203,22 @@ function report(days, kind, offset, today = new Date()) {
     const activeMin = d ? d.activeMin : 0;
     const sitMin = d ? Math.min(d.sitMin, activeMin) : 0;
     const standMin = d ? Math.min(d.standMin, activeMin - sitMin) : 0;
+    // The calls' own share of the day: next to sitting and standing, not part of them.
+    const callOwnMin = d ? round1(Math.min(d.callSitMin + d.callStandMin + d.callOtherMin, activeMin - sitMin - standMin)) : 0;
     return {
       date,
       future: date > todayStr,
       activeMin,
       sitMin,
       standMin,
-      otherMin: round1(Math.max(0, activeMin - sitMin - standMin)),
+      otherMin: round1(Math.max(0, activeMin - sitMin - standMin - callOwnMin)),
+      callOwnMin,
+      callSitMin: d ? d.callSitMin : 0,
+      callStandMin: d ? d.callStandMin : 0,
       glasses: d ? d.glasses : 0,
       callMin: d ? Math.min(d.callMin, activeMin) : 0,
       calls: d ? d.calls : 0,
+      breakMin: d ? d.breakMin : 0, // on breaks, next to (not part of) the active time
     };
   });
   const inPeriod = p.dates.map((date) => byDate.get(date)).filter(Boolean);
@@ -225,7 +234,10 @@ function report(days, kind, offset, today = new Date()) {
     glasses: sum((d) => d.glasses),
     avgGlasses: daysActive ? round1(sum((d) => d.glasses) / daysActive) : 0,
     callMin: round1(sum((d) => d.callMin)),
+    callSitMin: round1(sum((d) => d.callSitMin)),
+    callStandMin: round1(sum((d) => d.callStandMin)),
     calls: sum((d) => d.calls),
+    breakMin: round1(sum((d) => d.breakMin)),
   };
   const groups = REPORT_GROUPS.map((g) => {
     const row = { id: g.id, label: g.label, shown: 0 };

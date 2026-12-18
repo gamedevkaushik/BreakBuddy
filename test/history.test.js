@@ -213,8 +213,8 @@ test('report: per-day rows, totals and what happened to each kind of reminder', 
   ].map((d) => normalizeDay(d));
   const r = report(days, 'week', 0, new Date(2026, 11, 2, 15));
   assert.equal(r.rows.length, 7);
-  assert.deepEqual(r.rows[0], { date: '2026-11-30', future: false, activeMin: 400, sitMin: 250, standMin: 100, otherMin: 50, glasses: 0, callMin: 0, calls: 0 });
-  assert.deepEqual(r.rows[1], { date: '2026-12-01', future: false, activeMin: 200, sitMin: 200, standMin: 0, otherMin: 0, glasses: 0, callMin: 0, calls: 0 }); // never more than active
+  assert.deepEqual(r.rows[0], { date: '2026-11-30', future: false, activeMin: 400, sitMin: 250, standMin: 100, otherMin: 50, callOwnMin: 0, callSitMin: 0, callStandMin: 0, glasses: 0, callMin: 0, calls: 0, breakMin: 0 });
+  assert.deepEqual(r.rows[1], { date: '2026-12-01', future: false, activeMin: 200, sitMin: 200, standMin: 0, otherMin: 0, callOwnMin: 0, callSitMin: 0, callStandMin: 0, glasses: 0, callMin: 0, calls: 0, breakMin: 0 }); // never more than active
   assert.equal(r.rows[2].activeMin, 0); // today, nothing yet
   assert.equal(r.rows[3].future, true);
   assert.equal(r.totals.activeMin, 600);

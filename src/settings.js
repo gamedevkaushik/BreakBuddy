@@ -23,7 +23,8 @@ const DEFAULTS = Object.freeze({
   water: { enabled: true, everyMin: 60, goal: 8 },
   // Calls and meetings: reminders wait while an app is using the microphone (nothing is recorded).
   // ignoreApps: apps never counted as a call (Windows and Linux name the app; e.g. a noise-cancelling tool).
-  calls: { enabled: true, ignoreApps: [] },
+  // Tiny pop-ups during a call: askPosture (sit-stand desk: do you sit or stand?) and water. Everything else waits.
+  calls: { enabled: true, askPosture: true, water: true, ignoreApps: [] },
   idle: { resetMin: 5, longBreakMin: 10 },
   workdayNudge: { enabled: true, hours: 9 },
   reminders: { style: 'popup', sound: true },
@@ -148,6 +149,8 @@ function normalize(input) {
     },
     calls: {
       enabled: bool(g('calls').enabled, d.calls.enabled),
+      askPosture: bool(g('calls').askPosture, d.calls.askPosture),
+      water: bool(g('calls').water, d.calls.water),
       ignoreApps: Array.isArray(g('calls').ignoreApps)
         ? g('calls')
             .ignoreApps.filter((a) => typeof a === 'string' && a.trim())

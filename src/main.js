@@ -67,6 +67,7 @@ let selfTestSample = { inUse: false, mic: false, camera: false, apps: [] };
 let manualMeeting = null; // "I'm in a meeting": { since, until }
 let selfTestRealProbe; // what the real check answered in the self-test
 let lastMode = 'active';
+let quitting = false;
 let lockedAt = null;
 let timer = null;
 
@@ -89,11 +90,36 @@ function tick() {
   const now = new Date();
   checkCalls();
   applyCall(now);
-  const { reminders, mode } = scheduler.tick(now, idleSeconds());
+  // Never wait for an answer to a reminder that is no longer on screen or in the queue.
+  const asked = scheduler.askedKind();
+  if (asked && ![currentReminder, ...popupQueue].some((r) => r && r.kind === asked && !r.test)) scheduler.unask(now);
+  const { reminders, mode } = keepInStep(() => scheduler.tick(now, idleSeconds()));
   lastMode = mode;
   saveHistory(now);
   for (const r of reminders) showReminder(r);
+  notifyUpdate();
   refreshTray();
+}
+
+/**
+ * Run something that may settle the reminder waiting for an answer (timers restarted after time away, the
+ * working day ended, a tray item): its pop-up then no longer applies and closes.
+ */
+function keepInStep(fn) {
+  const before = scheduler.askedKind();
+  const result = fn();
+  if (before && scheduler.askedKind() !== before) {
+    const stale = (r) => r.kind === before && !r.test;
+    popupQueue = popupQueue.filter((r) => !stale(r));
+    if (currentReminder && stale(currentReminder)) nextPopup();
+  }
+  return result;
+}
+
+/** Reminders on screen have buttons, so the scheduler waits for the answer. A system notification alone has none. */
+function asksOnScreen(kind) {
+  const pres = presentation({ kind }, store.data);
+  return pres.popup || pres.fullScreen;
 }
 
 // ------------------------------------------------------------------- calls
@@ -125,7 +151,7 @@ function currentCall(now) {
 function applyCall(now = new Date(), endedAt = undefined) {
   if (manualMeeting && now >= manualMeeting.until) manualMeeting = null;
   const was = scheduler.inCall();
-  scheduler.setCall(currentCall(now), now, endedAt);
+  keepInStep(() => scheduler.setCall(currentCall(now), now, endedAt));
   if (!was && scheduler.inCall()) clearScreenForCall();
   if (was !== scheduler.inCall()) callsChanged();
 }
@@ -157,7 +183,7 @@ function endCall() {
     applyCall(new Date());
   } else if (callDetector.call) {
     callDetector.ignore(); // "Not in a call": a false alarm, not counted
-    scheduler.cancelCall();
+    keepInStep(() => scheduler.cancelCall());
   }
   callsChanged();
 }
@@ -169,7 +195,7 @@ function ignoreCallApp(name) {
   scheduler.updateSettings(saved, new Date());
   pushSettingsToWindow(saved);
   callDetector.ignore();
-  scheduler.cancelCall();
+  keepInStep(() => scheduler.cancelCall());
   callsChanged();
 }
 
@@ -268,6 +294,7 @@ ipcMain.handle('history:clear', () => clearHistory(true));
 let update = { state: 'idle', latest: null, checkedAt: null };
 let lastUpdateAttempt = 0;
 let notifiedVersion = null;
+let updateNoticeDue = false; // found by the daily check; told once, and not during a call
 
 function updateState() {
   return { ...update, current: app.getVersion() };
@@ -284,8 +311,17 @@ function applyReleases(releases, manual) {
   const latest = newerRelease(releases, app.getVersion());
   setUpdate({ state: latest ? 'available' : 'current', latest, checkedAt: Date.now() });
   // An automatic check tells you once per version; a manual one already shows it in Settings.
-  if (latest && !manual && notifiedVersion !== latest.version && Notification.isSupported()) {
-    notifiedVersion = latest.version;
+  updateNoticeDue = Boolean(latest) && (updateNoticeDue || !manual) && notifiedVersion !== latest.version;
+  notifyUpdate();
+}
+
+/** "BreakBuddy x is available": waits until a call is over (tick() tries again). */
+function notifyUpdate() {
+  const { latest } = update;
+  if (!updateNoticeDue || !latest || scheduler.inCall()) return;
+  updateNoticeDue = false;
+  notifiedVersion = latest.version;
+  if (!SELFTEST && Notification.isSupported()) {
     const n = new Notification({
       title: `BreakBuddy ${latest.version} is available`,
       body: `You have ${app.getVersion()}. Click to open the download page.`,
@@ -341,6 +377,7 @@ function showReminder(reminder) {
 /** Put a reminder on screen: the corner pop-up, or a full-screen break. */
 function present(reminder) {
   const pres = presentation(reminder, store.data);
+  scheduler.shown(reminder, new Date()); // a break starts now, and lasts until it's answered
   if (pres.fullScreen) {
     if (popupWin && !popupWin.isDestroyed()) popupWin.hide();
     showFullScreen(reminder, pres);
@@ -349,6 +386,12 @@ function present(reminder) {
   closeBreakWindows();
   ensurePopup();
   if (popupReady) sendToPopup(reminder);
+}
+
+/** Seconds this break has been going on: its timer carries on when the pop-up comes back (after a sample). */
+function breakElapsed(reminder) {
+  const a = scheduler.state.asked;
+  return a && a.shownAt && a.kind === reminder.kind && !reminder.test ? Math.max(0, (Date.now() - a.shownAt) / 1000) : 0;
 }
 
 // ------------------------------------------------------- full-screen breaks
@@ -364,7 +407,7 @@ let breakUnlockTimer = null;
  */
 function showFullScreen(reminder, pres) {
   closeBreakWindows();
-  const endsAt = pres.countdownSec > 0 ? Date.now() + pres.countdownSec * 1000 : null;
+  const endsAt = pres.countdownSec > 0 ? Date.now() + (pres.countdownSec - breakElapsed(reminder)) * 1000 : null;
   const active = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
   for (const display of screen.getAllDisplays()) {
     const primary = display.id === active.id;
@@ -447,8 +490,7 @@ function closeBreakWindows() {
 ipcMain.on('break:skip', () => {
   console.log('Break skipped with the emergency exit');
   recordResponse(currentReminder, 'skipped');
-  nextPopup();
-  refreshTray();
+  afterAnswer();
 });
 
 function showNotification(reminder) {
@@ -499,6 +541,14 @@ function ensurePopup() {
   popupWin.on('closed', () => {
     popupWin = null;
     popupReady = false;
+    // Closed with the keyboard (Cmd+W, Alt+F4) instead of a button: the same as Done.
+    if (quitting || !currentReminder || breakWins.length) return;
+    if (currentReminder.mini && currentReminder.sticky && !currentReminder.test) {
+      present(currentReminder); // closing it doesn't say whether you sit or stand
+      return;
+    }
+    recordResponse(currentReminder, currentReminder.mini ? 'auto' : 'done'); // nor that you drank a glass
+    afterAnswer();
   });
   return popupWin;
 }
@@ -506,14 +556,15 @@ function ensurePopup() {
 function placePopup(height) {
   if (!popupWin || popupWin.isDestroyed()) return;
   const { workArea } = screen.getPrimaryDisplay();
-  const w = 380;
-  const h = Math.max(150, Math.min(420, Math.round(height)));
+  const mini = Boolean(currentReminder && currentReminder.mini);
+  const w = mini ? 250 : 380;
+  const h = Math.max(mini ? 60 : 150, Math.min(420, Math.round(height)));
   popupWin.setBounds({ x: workArea.x + workArea.width - w - 16, y: workArea.y + workArea.height - h - 16, width: w, height: h });
 }
 
 function sendToPopup(reminder) {
-  popupWin.webContents.send('popup:show', { reminder, sound: store.data.reminders.sound });
-  placePopup(200);
+  popupWin.webContents.send('popup:show', { reminder, sound: store.data.reminders.sound && !reminder.mini, elapsedSec: breakElapsed(reminder) });
+  placePopup(reminder.mini ? 60 : 200);
   popupWin.showInactive();
 }
 
@@ -527,9 +578,16 @@ function nextPopup() {
   present(currentReminder);
 }
 
+/** A reminder was answered: show the next one, and the tray is up to date at once (not at the next tick). */
+function afterAnswer() {
+  nextPopup();
+  if (lastMode === 'break' && !scheduler.onBreak()) lastMode = 'active';
+  refreshTray();
+}
+
 ipcMain.on('popup:done', (_e, how) => {
   recordResponse(currentReminder, how === 'auto' ? 'auto' : 'done');
-  nextPopup();
+  afterAnswer();
 });
 ipcMain.on('popup:snooze', (_e, minutes) => {
   if (currentReminder) {
@@ -537,15 +595,24 @@ ipcMain.on('popup:snooze', (_e, minutes) => {
     const { snoozed, ...rest } = currentReminder;
     scheduler.snooze(rest, Math.min(60, Math.max(1, Number(minutes) || 5)), new Date());
   }
-  nextPopup();
+  afterAnswer();
 });
 ipcMain.on('popup:keep', () => {
   if (currentReminder) {
     recordResponse(currentReminder, 'kept');
     scheduler.continueFrom(currentReminder, new Date());
   }
-  nextPopup();
-  refreshTray();
+  afterAnswer();
+});
+/** The tiny pop-up in a call: you're sitting or standing. */
+ipcMain.on('popup:posture', (_e, posture) => {
+  const r = currentReminder;
+  if (!r || !r.mini || r.kind === 'water' || !['sit', 'stand'].includes(posture)) return;
+  if (!r.test) {
+    scheduler.setPosture(posture, new Date());
+    recordResponse(r, r.kind === 'posture' || r.kind === posture ? 'done' : 'kept');
+  }
+  afterAnswer();
 });
 ipcMain.on('popup:resize', (_e, height) => placePopup(Number(height) || 200));
 
@@ -567,7 +634,7 @@ function dropCyclePopups() {
 }
 
 function correctPosture(posture) {
-  if (scheduler.setPosture(posture, new Date())) dropCyclePopups();
+  if (keepInStep(() => scheduler.setPosture(posture, new Date()))) dropCyclePopups();
   refreshTray();
 }
 
@@ -581,7 +648,8 @@ const WORD = { sit: 'Sitting', stand: 'Standing', move: 'Moving', rest: 'Resting
 
 function postureItems() {
   const posture = scheduler.posture();
-  if (!posture || lastMode !== 'active') return [];
+  const inCall = lastMode === 'call' && scheduler.asksInCall();
+  if (!posture || !(inCall || ['active', 'break'].includes(lastMode)) || scheduler.onBigBreak()) return [];
   const now = new Date();
   const mins = fmtMin(scheduler.postureMinutes(now));
   const items = [];
@@ -635,14 +703,14 @@ function pushSettingsToWindow(saved) {
 function switchSetup(setup) {
   if (store.data.setup === setup) return;
   const saved = store.save({ ...store.data, setup });
-  scheduler.updateSettings(saved, new Date());
+  keepInStep(() => scheduler.updateSettings(saved, new Date()));
   dropCyclePopups();
   pushSettingsToWindow(saved);
   refreshTray();
 }
 
 function pauseFor(minutes) {
-  scheduler.pause(new Date(Date.now() + minutes * 60000), new Date());
+  keepInStep(() => scheduler.pause(new Date(Date.now() + minutes * 60000), new Date()));
   refreshTray();
 }
 
@@ -688,7 +756,7 @@ function buildMenu() {
     ...(update.state === 'available'
       ? [{ label: `Update available: ${update.latest.version}…`, click: () => openUpdatePage() }, { type: 'separator' }]
       : []),
-    { label: `Today: ${fmtMin(s.activeMin)} active, ${todayMoves(s)}, ${breaks} breaks${waterToday()}`, enabled: false },
+    { label: `Today: ${fmtMin(s.activeMin)} active${s.callMin >= 1 ? ` (${fmtMin(s.callMin)} in calls)` : ''}, ${todayMoves(s)}, ${breaks} breaks${s.breakMin >= 1 ? ` (${fmtMin(s.breakMin)})` : ''}${waterToday()}`, enabled: false },
     { type: 'separator' },
     ...postureItems(),
     ...waterItems(),
@@ -696,7 +764,7 @@ function buildMenu() {
     {
       label: 'I just took a break',
       click: () => {
-        scheduler.tookBreak(new Date());
+        keepInStep(() => scheduler.tookBreak(new Date()));
         refreshTray();
       },
     },
@@ -717,7 +785,7 @@ function buildMenu() {
             {
               label: 'Until the end of this session',
               click: () => {
-                scheduler.pauseForSession(new Date());
+                keepInStep(() => scheduler.pauseForSession(new Date()));
                 refreshTray();
               },
             },
@@ -825,6 +893,18 @@ function sampleReminder(kind) {
     meal: { kind, title: `${(c.meals[0] && c.meals[0].label) || 'Meal'} break`, lines: ['Step away from the desk for 30 minutes or more.'], sticky: true },
     water: { kind, title: 'Drink some water', lines: [`Your goal is ${c.water.goal} glasses today.`, 'Keep a glass or bottle on the desk to make it easy.'], sticky: false, doneLabel: 'Drank a glass', snoozeMin: 15 },
   };
+  if (kind === 'call' && !(c.setup === 'sitStand' && c.calls.askPosture)) {
+    return {
+      kind: 'water', mini: true, title: 'Drink some water', lines: [`0 of ${c.water.goal} today`], sticky: false, test: true,
+      choices: [{ action: 'done', label: 'Drank a glass' }, { action: 'snooze', label: 'Later', minutes: 15 }],
+    };
+  }
+  if (kind === 'call') {
+    return {
+      kind: 'stand', mini: true, title: 'Time to stand?', lines: [`Sitting for ${c.sitStand.sitMin}m`], sticky: true, test: true,
+      choices: [{ posture: 'stand', label: 'Standing' }, { posture: 'sit', label: 'Still sitting' }],
+    };
+  }
   if (kind === 'fullscreen') return { ...cycleBreak, test: true, forceFullScreen: true };
   return { ...(samples[kind] || samples.stand), test: true };
 }
@@ -843,7 +923,7 @@ ipcMain.handle('settings:get', () => ({
 ipcMain.handle('settings:save', (_e, next) => {
   const before = store.data.setup;
   const saved = store.save({ ...next, firstRunDone: true });
-  scheduler.updateSettings(saved, new Date());
+  keepInStep(() => scheduler.updateSettings(saved, new Date()));
   if (saved.setup !== before) dropCyclePopups();
   applyStartAtLogin(app, saved.startAtLogin);
   lastMode = 'active';
@@ -879,6 +959,7 @@ app.whenReady().then(() => {
   // Carry on with today after a restart, crash or update.
   const saved = todayStore.load();
   scheduler = Scheduler.restore(store.data, saved, new Date());
+  scheduler.asksOnScreen = asksOnScreen;
   if (SELFTEST) selfTestBoot = { todayFound: Boolean(saved), savedAt: saved && saved.savedAt, shiftKey: scheduler.state.shiftKey };
   applyStartAtLogin(app, store.data.startAtLogin);
 
@@ -910,11 +991,16 @@ app.whenReady().then(() => {
 });
 
 app.on('before-quit', () => {
+  quitting = true;
   if (timer) clearInterval(timer);
   if (scheduler && todayStore) saveHistory(new Date(), true);
 });
 
 const wait = (ms) => new Promise((r) => setTimeout(r, ms));
+/** Wait for something the self-test caused: Settings saves late when its window is in the background. Gives up after 8 s. */
+async function waitUntil(ok) {
+  for (let t = 0; t < 8000 && !ok(); t += 100) await wait(100);
+}
 
 /**
  * Screenshot a window into shots. Hidden windows are skipped: on Linux, capturePage() of a hidden
@@ -931,7 +1017,7 @@ const SELFTEST_SETUPS = [
   { setup: 'sitOnly', work: 'sit', kind: 'move', title: /^Stand up and move: 3 min$/, undo: "I didn't move: still sitting", early: 'I just moved' },
   { setup: 'standOnly', work: 'stand', kind: 'rest', title: /^Rest your legs: 5 min$/, undo: "I didn't rest: still standing", early: 'I just rested my legs' },
   { setup: 'home', work: 'sit', kind: 'move', title: /^Get up and move: 3 min$/, undo: "I didn't move: still sitting", early: 'I just moved' },
-  { setup: 'sitStand', work: 'sit', kind: 'stand', title: /^Time to stand$/, undo: 'Sitting' },
+  { setup: 'sitStand', work: 'sit', kind: 'stand', title: /^Time to stand$/, undo: /^Sitting · \d+m$/ }, // still sitting until Done
 ];
 
 /** Switch to a setup from the tray, bring its cycle reminder up in the real pop-up, then undo it from the tray. */
@@ -968,7 +1054,7 @@ function selfTestSetup(t, step, shots) {
     .then(() => {
       const labels = menuLabels();
       step(`${name}: tray offers undo`, () => {
-        if (!labels.includes(t.undo)) throw new Error(`no "${t.undo}" in ${JSON.stringify(labels)}`);
+        if (!labels.some((l) => (t.undo instanceof RegExp ? t.undo.test(l) : l === t.undo))) throw new Error(`no "${t.undo}" in ${JSON.stringify(labels)}`);
         if (t.early && !labels.includes(t.early)) throw new Error(`no "${t.early}"`);
       });
       correctPosture(t.work);
@@ -1113,7 +1199,7 @@ async function selfTestWater(step, shots) {
   await settingsWin.webContents.executeJavaScript(
     `(() => { const el = document.querySelector('[data-path="water.goal"]'); el.value = '6'; el.dispatchEvent(new Event('input')); return true; })()`,
   );
-  await wait(1200);
+  await waitUntil(() => store.data.water.goal === 6);
   step('water: Settings saves the goal', () => {
     if (store.data.water.goal !== 6 || scheduler.settings.water.goal !== 6) throw new Error(`goal ${store.data.water.goal}`);
     if (!store.data.water.enabled) throw new Error('water reminders are off');
@@ -1159,6 +1245,155 @@ async function selfTestWater(step, shots) {
   });
 }
 
+/** A 15-minute long break answered after 25: the pop-up waits, nothing counts as sitting, Done starts the sitting time. */
+async function selfTestBreak(step, shots) {
+  switchSetup('sitStand');
+  const saved = store.save({
+    ...store.data,
+    fullScreen: { ...store.data.fullScreen, enabled: false },
+    longBreak: { ...store.data.longBreak, enabled: true, durationMin: 15 },
+  });
+  scheduler.updateSettings(saved, new Date());
+  popupQueue = [];
+  currentReminder = null;
+  const st = scheduler.state;
+  st.lastLong = new Date(Date.now() - saved.longBreak.everyMin * 60000);
+  tick();
+  await wait(800);
+  const { sitMin, breakMin } = st.stats;
+  step('break: starts when the pop-up shows', () => {
+    if (!currentReminder || currentReminder.kind !== 'long') throw new Error(`pop-up shows ${currentReminder && currentReminder.kind}`);
+    if (!scheduler.onBreak()) throw new Error('not on a break');
+  });
+  // 25 minutes later, nobody having touched the computer (its timer ended 10 minutes ago).
+  const back = 25 * 60000;
+  st.asked.shownAt = new Date(st.asked.shownAt - back);
+  st.lastTick = new Date(st.lastTick - back);
+  st.phaseDue = new Date(Date.now() - 1000);
+  tick();
+  popupWin.webContents.send('popup:show', { reminder: { ...currentReminder, countdownSec: 1 }, sound: false });
+  await wait(2500);
+  const ui = await popupWin.webContents.executeJavaScript(
+    `({ left: document.getElementById('left').textContent, title: document.getElementById('title').textContent })`,
+  );
+  await capture(popupWin, 'popup-break-over', shots);
+  step('break: still the break until Done', () => {
+    if (lastMode !== 'break' || !currentReminder || currentReminder.kind !== 'long' || !popupWin.isVisible()) throw new Error(`mode ${lastMode}`);
+    if (!/^\+0:0\d$/.test(ui.left)) throw new Error(`timer shows ${ui.left}`);
+    if (menuLabels()[0] !== "On a break for 25m: click Done when you're back") throw new Error(menuLabels()[0]);
+    if (popupQueue.length) throw new Error(`${popupQueue[0].kind} waiting behind it`);
+  });
+  await popupWin.webContents.executeJavaScript(`document.getElementById('done').click()`);
+  await wait(400);
+  step('break: Done counts 25 min of break, and sitting starts now', () => {
+    const got = st.stats.breakMin - breakMin;
+    if (Math.abs(got - 25) > 0.5) throw new Error(`break ${got} min`);
+    if (st.stats.sitMin - sitMin > 0.1) throw new Error(`sitting +${st.stats.sitMin - sitMin} min`);
+    if (scheduler.onBreak() || scheduler.postureMinutes(new Date()) > 0.1) throw new Error(`posture since ${st.phaseStart}`);
+    if (currentReminder || popupWin.isVisible()) throw new Error('pop-up still showing');
+    if (!menuLabels().some((l) => /^Today: .* breaks \(2[56]m\)/.test(l))) throw new Error(JSON.stringify(menuLabels()));
+  });
+  // Closed with the keyboard instead of Done: the break ends as well, nothing waits for it.
+  st.lastLong = new Date(Date.now() - saved.longBreak.everyMin * 60000);
+  tick();
+  await wait(800);
+  step('break: closing the window ends it too', () => {
+    if (!scheduler.onBreak()) throw new Error('not on a break');
+    popupWin.destroy();
+    if (scheduler.askedKind() || currentReminder) throw new Error(`still waiting for ${scheduler.askedKind()}`);
+  });
+}
+
+/**
+ * Every kind of reminder in the real pop-up, one after the other. Those that need an answer are left alone while all the
+ * others come due behind them: nothing else shows, the posture stays, and only the Done click starts the next one.
+ */
+async function selfTestEveryReminder(step) {
+  const normal = store.data;
+  const stats = structuredClone(scheduler.state.stats);
+  const click = (id) => popupWin.webContents.executeJavaScript(`document.getElementById('${id}').click()`);
+  const clock = (d) => `${String(d.getHours()).padStart(2, '0')}:${String(d.getMinutes()).padStart(2, '0')}`;
+  const setMeals = (meals) => scheduler.updateSettings(store.save({ ...store.data, meals }), new Date());
+  const ago = (min) => new Date(Date.now() - min * 60000);
+  const st = scheduler.state;
+  const due = {
+    cycle: () => { st.phaseDue = ago(1); },
+    eyes: () => { st.lastEye = ago(500); },
+    long: () => { st.lastLong = ago(500); },
+    water: () => { st.lastWater = ago(500); st.lastOther = null; },
+    wrap: () => { st.wrapShown = false; st.stats.activeMin = 1000; },
+    meal: () => { st.mealsShown.clear(); st.mealsHeld.clear(); setMeals([{ time: clock(new Date()), label: 'Lunch' }]); },
+  };
+  const cases = [
+    ['stand', 'sitStand', 'cycle', 'sit', 'stand'],
+    ['move', 'sitStand', 'cycle', 'move', 'sit'],
+    ['rest', 'standOnly', 'cycle', 'rest', 'stand'],
+    ['long', 'sitStand', 'long', 'sit', 'sit'],
+    ['meal', 'sitStand', 'meal', 'sit', 'sit'],
+    ['eyes', 'sitStand', 'eyes', 'sit', 'sit'],
+    ['water', 'sitStand', 'water', 'sit', 'sit'],
+    ['wrap', 'sitStand', 'wrap', 'sit', 'sit'],
+  ];
+  for (const [kind, setup, trigger, during, after] of cases) {
+    const needsAnswer = !['eyes', 'water', 'wrap'].includes(kind);
+    popupQueue = [];
+    currentReminder = null;
+    const on = { ...store.data, setup, meals: [], eyes: { ...store.data.eyes, enabled: true }, longBreak: { ...store.data.longBreak, enabled: true } };
+    scheduler.updateSettings(store.save({ ...on, water: { ...on.water, enabled: true }, workdayNudge: { enabled: true, hours: 8 } }), new Date());
+    st.snoozed = [];
+    scheduler.reset(new Date(), true);
+    st.wrapShown = true;
+    st.stats.activeMin = 10;
+    if (kind === 'move') scheduler.setPosture('stand', new Date());
+    due[trigger]();
+    tick();
+    await wait(500);
+    const phaseStart = st.phaseStart;
+    const { sitMin, standMin } = st.stats;
+    if (needsAnswer) {
+      for (const other of Object.keys(due)) if (other !== trigger) due[other]();
+      tick();
+      tick();
+      await wait(200);
+    }
+    step(`every reminder: ${kind} stays alone, nothing new starts`, () => {
+      if (!currentReminder || currentReminder.kind !== kind) throw new Error(`pop-up shows ${currentReminder && currentReminder.kind}`);
+      if (!popupWin.isVisible()) throw new Error('pop-up hidden');
+      if (popupQueue.length) throw new Error(`${popupQueue.map((r) => r.kind)} came up behind it`);
+      if (scheduler.askedKind() !== (needsAnswer ? kind : null)) throw new Error(`waiting for ${scheduler.askedKind()}`);
+      if (scheduler.posture() !== during || st.phaseStart.getTime() !== phaseStart.getTime()) throw new Error(`posture ${scheduler.posture()}`);
+      const other = during === 'stand' ? st.stats.sitMin - sitMin : st.stats.standMin - standMin;
+      if (other > 0) throw new Error(`${other} min of the wrong posture`);
+    });
+    if (kind === 'long') {
+      // "Try one" during a real break: the sample shows, then the real one is back and the break never stopped.
+      showReminder(sampleReminder('long'));
+      await wait(300);
+      const sample = currentReminder.test;
+      await click('done');
+      await wait(300);
+      step('every reminder: a sample leaves the real one alone', () => {
+        if (!sample) throw new Error('the sample did not show');
+        if (!currentReminder || currentReminder.kind !== 'long' || currentReminder.test || !scheduler.onBreak()) throw new Error('the real break is gone');
+      });
+    }
+    // Only this reminder's own answer is being checked: what waited behind it would come up at the next tick.
+    await click('done');
+    await wait(250);
+    step(`every reminder: Done on ${kind}`, () => {
+      if (scheduler.askedKind() || currentReminder) throw new Error(`still waiting for ${scheduler.askedKind()}`);
+      if (scheduler.posture() !== after) throw new Error(`posture ${scheduler.posture()}, expected ${after}`);
+      const restarted = st.phaseStart.getTime() !== phaseStart.getTime();
+      if (restarted !== needsAnswer) throw new Error(restarted ? 'it restarted the posture' : 'the next posture did not start');
+    });
+  }
+  scheduler.updateSettings(store.save(normal), new Date());
+  st.snoozed = [];
+  scheduler.reset(new Date(), true);
+  st.wrapShown = true;
+  st.stats = stats; // without the made-up numbers
+}
+
 /** Calls: a made-up "microphone in use" starts a call, reminders wait, the catch-up comes after; the tray's meeting items. */
 async function selfTestCalls(step, shots) {
   scheduler.updateSettings(store.save({ ...store.data, fullScreen: { ...store.data.fullScreen, enabled: false } }), new Date());
@@ -1172,17 +1407,82 @@ async function selfTestCalls(step, shots) {
     if (!scheduler.inCall()) throw new Error('not in a call');
     if (currentReminder || popupWin.isVisible()) throw new Error('pop-up still showing');
     const status = menuLabels()[0];
-    if (!/^In a call since \d\d:\d\d \(Zoom\): reminders wait$/.test(status)) throw new Error(status);
+    if (!/^In a call since \d\d:\d\d \(Zoom\): other reminders wait$/.test(status)) throw new Error(status);
     if (!menuLabels().includes('Not in a call')) throw new Error(JSON.stringify(menuLabels()));
   });
-  // The stand reminder comes due during the call: it waits.
-  scheduler.state.phaseDue = new Date(Date.now() - 1000);
+  // Everything else comes due during the call: it waits. Only the tiny sit or stand pop-up shows.
+  const st = scheduler.state;
+  const press = (posture) => popupWin.webContents.executeJavaScript(`document.querySelector('#choices [data-choice="${posture}"]').click()`);
+  const look = () => popupWin.webContents.executeJavaScript(
+    `({ title: document.getElementById('title').textContent, info: document.getElementById('info').textContent,
+      buttons: [...document.querySelectorAll('button')].filter((b) => b.offsetParent).map((b) => b.textContent),
+      fits: document.getElementById('card').scrollWidth <= innerWidth && document.getElementById('card').scrollHeight <= innerHeight })`,
+  );
+  scheduler.reset(new Date(), true);
+  st.phaseStart = new Date(Date.now() - 25 * 60000 - 5000);
+  st.phaseDue = new Date(Date.now() - 1000);
+  st.lastEye = st.lastLong = st.lastWater = new Date(Date.now() - 500 * 60000);
   tick();
-  await wait(300);
-  step('calls: reminders wait during a call', () => {
-    if (currentReminder) throw new Error(`pop-up shows ${currentReminder.kind}`);
+  await wait(700);
+  const standAsk = await look();
+  const [miniW, miniH] = popupWin.getSize();
+  step('calls: a tiny sit or stand pop-up in a call, everything else waits', () => {
+    if (!currentReminder || !currentReminder.mini || !popupWin.isVisible() || popupQueue.length) throw new Error(`pop-up shows ${currentReminder && currentReminder.kind}`);
     if (lastMode !== 'call') throw new Error(`mode ${lastMode}`);
+    if (JSON.stringify(standAsk) !== JSON.stringify({ title: 'Time to stand?', info: 'Sitting for 25m', buttons: ['Standing', 'Still sitting'], fits: true })) throw new Error(JSON.stringify(standAsk));
+    if (miniW > 260 || miniH > 90) throw new Error(`${miniW} x ${miniH}`);
+    if (scheduler.posture() !== 'sit') throw new Error(`posture ${scheduler.posture()} before the answer`);
   });
+  await capture(popupWin, 'popup-call-stand', shots);
+  await press('stand');
+  await wait(300);
+  step('calls: Standing is the answer', () => {
+    if (currentReminder || popupWin.isVisible()) throw new Error('pop-up still showing');
+    if (scheduler.posture() !== 'stand') throw new Error(`posture ${scheduler.posture()}`);
+  });
+  st.phaseDue = new Date(Date.now() - 1000);
+  tick();
+  await wait(500);
+  const sitAsk = await look();
+  await press('stand');
+  await wait(300);
+  step('calls: Time to sit, and Still standing', () => {
+    if (sitAsk.title !== 'Time to sit?' || sitAsk.buttons.join() !== 'Sitting,Still standing') throw new Error(JSON.stringify(sitAsk));
+    if (scheduler.posture() !== 'stand' || scheduler.askedKind()) throw new Error(`posture ${scheduler.posture()}`);
+    if (!menuLabels().some((l) => /^Standing · /.test(l))) throw new Error(JSON.stringify(menuLabels()));
+  });
+  scheduler.setPosture('sit', new Date());
+  // Water: the other tiny pop-up. A real reminder, "Later", then "Drank a glass".
+  const { glasses } = st.stats;
+  st.lastWater = new Date(Date.now() - 500 * 60000);
+  st.lastOther = null;
+  tick();
+  await wait(500);
+  const waterAsk = await look();
+  await capture(popupWin, 'popup-call-water', shots);
+  await press('snooze');
+  await wait(300);
+  const later = st.snoozed.find((s) => s.reminder.kind === 'water');
+  const afterLater = [Boolean(currentReminder), st.stats.glasses];
+  if (later) later.due = new Date(Date.now() - 1000);
+  tick();
+  await wait(500);
+  const again = await look();
+  await press('done');
+  await wait(300);
+  step('calls: water shows tiny, comes back after Later, and counts a glass', () => {
+    if (waterAsk.title !== 'Drink some water' || waterAsk.buttons.join() !== 'Drank a glass,Later' || !waterAsk.fits) throw new Error(JSON.stringify(waterAsk));
+    if (!later || afterLater[0] || afterLater[1] !== glasses) throw new Error(`after Later: ${JSON.stringify(afterLater)}`);
+    if (again.title !== 'Drink some water') throw new Error(JSON.stringify(again));
+    if (st.stats.glasses !== glasses + 1 || currentReminder) throw new Error(`${st.stats.glasses} glasses, pop-up ${currentReminder && currentReminder.kind}`);
+  });
+  // A new version found during the call: told afterwards.
+  applyReleases([{ tag_name: 'v9.9.8', html_url: `${RELEASES_PAGE}/tag/v9.9.8`, name: 'v9.9.8', draft: false, prerelease: false }], false);
+  tick();
+  step('calls: the update notice waits', () => {
+    if (!updateNoticeDue || notifiedVersion === '9.9.8') throw new Error('told during the call');
+  });
+  st.lastEye = st.lastLong = st.lastWater = new Date();
   openSettings('reminders');
   await wait(800);
   const callText = await settingsWin.webContents.executeJavaScript(`refreshCalls().then(() => document.getElementById('callStatus').textContent)`);
@@ -1194,12 +1494,17 @@ async function selfTestCalls(step, shots) {
   // Make the call last a minute so it's counted, then end it.
   scheduler.state.call.since = new Date(Date.now() - 25 * 60000);
   scheduler.state.call.countedMin = 25;
+  scheduler.state.phaseDue = new Date(Date.now() - 1000);
   const calls = scheduler.state.stats.calls;
   selfTestSample = { inUse: false, mic: false, camera: false, apps: [] };
   checkCalls();
   await wait(300);
   tick();
   await wait(800);
+  step('calls: the update notice comes after the call', () => {
+    if (updateNoticeDue || notifiedVersion !== '9.9.8') throw new Error(`told about ${notifiedVersion}`);
+  });
+  applyReleases([], true);
   step('calls: one catch-up reminder after the call', () => {
     if (scheduler.inCall()) throw new Error('still in a call');
     if (scheduler.state.stats.calls !== calls + 1) throw new Error(`calls ${scheduler.state.stats.calls}`);
@@ -1208,7 +1513,34 @@ async function selfTestCalls(step, shots) {
     if (!popupWin.isVisible()) throw new Error('pop-up hidden');
   });
   await capture(popupWin, 'popup-after-call', shots);
-  nextPopup();
+  step('calls: still sitting until Done', () => {
+    if (scheduler.posture() !== 'sit') throw new Error(`posture ${scheduler.posture()}`);
+  });
+  await popupWin.webContents.executeJavaScript(`document.getElementById('done').click()`);
+  await wait(300);
+  step('calls: Done on the stand reminder starts standing', () => {
+    if (scheduler.posture() !== 'stand' || scheduler.askedKind()) throw new Error(`posture ${scheduler.posture()}, waiting for ${scheduler.askedKind()}`);
+  });
+  // A meeting in the middle of a break: the break pop-up goes, and it asks which it is now.
+  scheduler.reset(new Date(), true);
+  st.lastLong = new Date(Date.now() - 500 * 60000);
+  tick();
+  await wait(500);
+  const onBreakBefore = scheduler.onBreak();
+  startMeeting(30);
+  tick();
+  await wait(700);
+  const which = await look();
+  await capture(popupWin, 'popup-call-posture', shots);
+  const unknown = scheduler.posture();
+  await press('sit');
+  await wait(300);
+  step('calls: a call during a break asks sitting or standing', () => {
+    if (!onBreakBefore) throw new Error('no break to begin with');
+    if (which.title !== 'Sitting or standing?' || which.buttons.join() !== 'Sitting,Standing' || !which.fits) throw new Error(JSON.stringify(which));
+    if (unknown !== null || scheduler.posture() !== 'sit' || currentReminder) throw new Error(`posture ${unknown} then ${scheduler.posture()}`);
+  });
+  endCall();
   // "I'm in a meeting" for listening in with the microphone and camera off.
   const meeting = buildMenu().items.find((i) => i.label === "I'm in a meeting");
   step("calls: I'm in a meeting from the tray", () => {
@@ -1293,9 +1625,14 @@ async function selfTestHistory(step, shots) {
       date: ago(n),
       setup: 'sitStand',
       activeMin: active,
-      sitMin: Math.round(active * 0.6),
-      standMin: Math.round(active * 0.25),
+      sitMin: Math.round(active * 0.5),
+      standMin: Math.round(active * 0.2),
       glasses: 3 + (n % 5),
+      breakMin: 30 + ((n * 13) % 40),
+      callMin: n % 3 ? 20 + n * 3 : 0,
+      callSitMin: n % 3 ? 12 + n * 2 : 0,
+      callStandMin: n % 3 ? 8 + n : 0,
+      calls: n % 3,
       shown: { stand: 9, move: 7, eyes: 10, long: 2, meal: 1, water: 6 },
       responses: { stand: { done: 6, kept: 2 }, move: { done: 3, auto: 3 }, eyes: { auto: 7 }, long: { done: 1, snoozed: 1 }, meal: { done: 1 }, water: { done: 3, auto: 2 } },
     });
@@ -1344,7 +1681,7 @@ async function selfTestHistory(step, shots) {
     if (tip.hidden || !/Sitting \d/.test(tip.text)) throw new Error(JSON.stringify(tip));
   });
   step('history: the History tab shows a report', () => {
-    if (shown.tiles.length !== 5 || !shown.tiles[0].startsWith('Active time') || !/^Water \d+ /.test(shown.tiles[4])) throw new Error(JSON.stringify(shown.tiles));
+    if (shown.tiles.length !== 6 || !/^Breaks \d/.test(shown.tiles[3]) || !/^Calls and meetings .* sitting, .* standing$/.test(shown.tiles[5]) || !shown.tiles[0].startsWith('Active time') || !/^Water \d+ /.test(shown.tiles[4])) throw new Error(JSON.stringify(shown.tiles));
     if (shown.days < 1 || shown.bars < 1) throw new Error(`days ${shown.days}, bars ${shown.bars}`);
     if (!/Active \d/.test(shown.tip)) throw new Error(`tooltip: ${shown.tip}`);
     if (shown.rows < 1) throw new Error('no reminder rows');
@@ -1406,7 +1743,7 @@ function runSelfTest() {
           `(() => { const el = document.querySelector('[data-path="sitStand.sitMin"]'); el.value = '25'; el.dispatchEvent(new Event('input')); window.scrollTo(0, document.body.scrollHeight); return true; })()`,
         ),
       )
-      .then(() => new Promise((r) => setTimeout(r, 1200)))
+      .then(() => waitUntil(() => store.data.sitStand.sitMin === 25))
       .then(() => {
         step('settings save applies', () => {
           if (store.data.sitStand.sitMin !== 25) throw new Error(`sitMin is ${store.data.sitStand.sitMin}`);
@@ -1419,7 +1756,7 @@ function runSelfTest() {
           `(() => { const r = document.querySelector('input[name="setup"][value="home"]'); r.checked = true; r.dispatchEvent(new Event('change')); window.scrollTo(0, 0); return true; })()`,
         ),
       )
-      .then(() => new Promise((r) => setTimeout(r, 1200)))
+      .then(() => waitUntil(() => store.data.setup === 'home'))
       .then(() => {
         step('setup switch applies', () => {
           if (store.data.setup !== 'home') throw new Error(`setup is ${store.data.setup}`);
@@ -1433,6 +1770,8 @@ function runSelfTest() {
       .then(() => selfTestUpdate(step, shots))
       .then(() => selfTestFullScreen(step, shots))
       .then(() => selfTestWater(step, shots))
+      .then(() => selfTestBreak(step, shots))
+      .then(() => selfTestEveryReminder(step))
       .then(() => selfTestCalls(step, shots))
       .then(() => selfTestHistory(step, shots))
       .catch((err) => report.steps.push({ name: 'settings interaction', ok: false, error: String(err) }))

@@ -29,5 +29,6 @@ contextBridge.exposeInMainWorld('bb', {
   done: (how) => ipcRenderer.send('popup:done', how === 'auto' ? 'auto' : 'click'),
   snooze: (minutes) => ipcRenderer.send('popup:snooze', minutes),
   keepGoing: () => ipcRenderer.send('popup:keep'),
+  posture: (p) => ipcRenderer.send('popup:posture', p === 'stand' ? 'stand' : 'sit'), // the tiny pop-up in a call
   resize: (height) => ipcRenderer.send('popup:resize', height),
 });

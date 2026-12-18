@@ -60,7 +60,12 @@ function setButtons(finished) {
 function finish() {
   clearInterval(timer);
   timer = null;
-  $('left').textContent = '0:00';
+  // The break lasts until you click Done: show how far past the planned time it is.
+  const over = () => {
+    $('left').textContent = `+${fmt((Date.now() - state.endsAt) / 1000)}`;
+  };
+  over();
+  timer = setInterval(over, 500);
   $('progress').style.strokeDashoffset = String(CIRC);
   $('ring').classList.add('finished');
   if (state.primary && state.sound) chime();

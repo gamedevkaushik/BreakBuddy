@@ -4,6 +4,7 @@ const $ = (id) => document.getElementById(id);
 let countdown = null;
 let autoClose = null;
 let snoozeMin = 5;
+let mini = false;
 
 function fmt(sec) {
   const s = Math.max(0, Math.ceil(sec));
@@ -39,9 +40,39 @@ function clearTimers() {
   autoClose = null;
 }
 
-function show({ reminder, sound }) {
+function show({ reminder, sound, elapsedSec = 0 }) {
   clearTimers();
+  mini = Boolean(reminder.mini);
   $('card').dataset.kind = reminder.kind || 'stand';
+  $('card').classList.toggle('mini', mini);
+  for (const id of ['lines', 'buttons']) $(id).hidden = mini;
+  $('choices').hidden = !mini;
+  $('info').hidden = !mini || !reminder.lines.length;
+  if (mini) {
+    // In a call: one line and two buttons, no timer and no sound.
+    $('title').textContent = reminder.title;
+    $('info').textContent = reminder.lines[0] || '';
+    $('timer').hidden = true;
+    $('choices').replaceChildren(
+      ...reminder.choices.map((c, i) => {
+        const b = document.createElement('button');
+        b.type = 'button';
+        b.className = i ? 'ghost' : 'primary';
+        b.textContent = c.label;
+        b.dataset.choice = c.posture || c.action;
+        b.addEventListener('click', () => {
+          clearTimers();
+          if (c.posture) window.bb.posture(c.posture);
+          else if (c.action === 'done') window.bb.done();
+          else window.bb.snooze(c.minutes);
+        });
+        return b;
+      }),
+    );
+    if (!reminder.sticky) autoClose = setTimeout(() => window.bb.done('auto'), 60000);
+    requestAnimationFrame(() => window.bb.resize(document.getElementById('card').scrollHeight));
+    return;
+  }
   $('title').textContent = reminder.title + (reminder.snoozed ? ' (snoozed)' : '');
   const ul = $('lines');
   ul.replaceChildren(
@@ -62,17 +93,28 @@ function show({ reminder, sound }) {
   const total = Number(reminder.countdownSec) || 0;
   $('timer').hidden = total <= 0;
   if (total > 0) {
-    const end = Date.now() + total * 1000;
+    const end = Date.now() + (total - elapsedSec) * 1000;
+    let ended = false;
     const update = () => {
       const left = (end - Date.now()) / 1000;
+      if (ended) {
+        $('left').textContent = `+${fmt(-left)}`;
+        return;
+      }
       $('left').textContent = fmt(left);
       $('fill').style.width = `${Math.max(0, (left / total) * 100)}%`;
       if (left <= 0) {
+        if (sound) chime();
+        if (reminder.sticky) {
+          // A break lasts until you click Done: show how far past the planned time it is.
+          ended = true;
+          $('left').textContent = '+0:00';
+          return;
+        }
         clearInterval(countdown);
         countdown = null;
         $('left').textContent = 'Done';
-        if (sound) chime();
-        if (!reminder.sticky) autoClose = setTimeout(() => window.bb.done('auto'), 8000);
+        autoClose = setTimeout(() => window.bb.done('auto'), 8000);
       }
     };
     update();
@@ -99,7 +141,7 @@ $('snooze').addEventListener('click', () => {
   window.bb.snooze(snoozeMin);
 });
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape') {
+  if (e.key === 'Escape' && !mini) {
     clearTimers();
     window.bb.done();
   }

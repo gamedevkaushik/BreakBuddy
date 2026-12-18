@@ -19,11 +19,17 @@ Runs quietly in the system tray (menu bar on macOS) on **Windows, macOS and Linu
   the browser, ...), reminders wait, and one catch-up reminder comes when the call ends. BreakBuddy only asks the system
   whether the microphone or camera is in use; it never hears or sees anything. Listening in with both off? Use
   *I'm in a meeting* in the tray menu. Reminders wait 3 hours at most for one call. On Windows and Linux, an app that
-  keeps the microphone on (a noise-cancelling tool, say) can be left out with *Never count … as a call*. Call time
-  shows in your history
+  keeps the microphone on (a noise-cancelling tool, say) can be left out with *Never count … as a call*. Calls
+  are counted on their own in your history, apart from sitting and standing
+- **Two reminders during calls**, as a tiny pop-up without sound, each with its own switch (Settings → Reminders):
+  *Sit or stand* at a sit-stand desk (*Standing* / *Still sitting*), so BreakBuddy doesn't have to guess, and *Water*
+  (*Drank a glass* / *Later*). Everything else waits until the call ends, the update notice too. They can show up if you
+  share your whole screen
 - **End-of-day nudge** after a set number of active hours
 - **Working hours and days**, including shifts that run past midnight (e.g. 15:00 to 00:30)
 - **Knows when you step away**: no keyboard/mouse activity, a locked screen or sleep counts as a break and the timers restart
+- **Counts what you really do**: a break lasts until you click Done, even if you take 25 minutes instead of 15, and
+  you're only counted as standing once you say so. One reminder at a time: the next waits until you answer (with system notifications alone, the timers go on by themselves)
 - **Pop-up reminders** with a countdown, Done and Snooze (they still show in Do Not Disturb), or system notifications, or both
 - **Full-screen breaks** (optional, off by default): movement and long breaks can take over every display, with the
   timer, the movement to do and why it helps. *Cover the screen* stays on top until you respond (Done and Snooze can be
@@ -32,9 +38,9 @@ Runs quietly in the system tray (menu bar on macOS) on **Windows, macOS and Linu
 - **Pause** for 30 min / 1 h / 2 h / the rest of the session from the tray menu
 - **Start at sign-in**
 - **Remembers your day**: today's totals and timers survive a restart, a crash or an update, and BreakBuddy keeps a
-  short summary of each day (active time, sitting and standing, glasses of water, and what you did with each reminder) for a year by
+  short summary of each day (active time, sitting, standing, calls, breaks, glasses of water, and what you did with each reminder) for a year by
   default. It's a file on your computer; Settings → General sets how long to keep it or clears it
-- **Weekly and monthly reports** (Settings → History): active time per day, sitting vs standing, water, and how many
+- **Weekly and monthly reports** (Settings → History): each day's sitting, standing, calls and breaks in one chart, water, and how many
   breaks you did, snoozed or let pass
 - **Update check**: once a day BreakBuddy looks for a newer release on GitHub and tells you; you choose when to download it
 - Everything stays on your computer: no account, no tracking, no telemetry. Call detection only checks whether the
