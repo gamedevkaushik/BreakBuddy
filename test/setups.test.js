@@ -19,6 +19,7 @@ function cfg(setup, over = {}) {
     longBreak: { enabled: false },
     workdayNudge: { enabled: false },
     meals: [],
+    water: { enabled: false },
     ...over,
   });
 }

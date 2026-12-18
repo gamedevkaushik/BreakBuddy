@@ -240,6 +240,11 @@ function renderTiles(r) {
     tile('Standing', postures ? hm(t.standMin) : '–', postures ? `${pct(t.standMin, postures)} of sitting and standing` : ''),
     tile('Breaks done', t.breaksShown ? `${t.breaksDone} of ${t.breaksShown}` : '–', 'movement, long and meal breaks'),
   );
+  // Water: shown while reminders are on, or when the period has glasses from before they were switched off.
+  if (settings.water.enabled || t.glasses) {
+    const per = t.avgGlasses === 1 ? '1 glass' : `${t.avgGlasses} glasses`;
+    $('#tiles').append(tile('Water', t.glasses ? String(t.glasses) : '–', t.glasses ? `${per} a day on average` : 'glasses'));
+  }
 }
 
 /** Column per day: sitting, standing and other active time stacked from the baseline. */
@@ -315,6 +320,7 @@ function dayText(d) {
     `Sitting ${hm(d.sitMin)}`,
     `Standing ${hm(d.standMin)}`,
     `Other ${hm(d.otherMin)}`,
+    ...(d.glasses ? [`Water ${d.glasses} ${d.glasses === 1 ? 'glass' : 'glasses'}`] : []),
   ];
 }
 
@@ -336,10 +342,14 @@ function hideTip() {
 
 function renderDayTable(r) {
   const head = el('tr');
-  for (const h of ['Day', 'Active', 'Sitting', 'Standing']) head.append(el('th', h));
+  for (const h of ['Day', 'Active', 'Sitting', 'Standing', 'Water']) head.append(el('th', h));
   const rows = r.rows.filter((d) => !d.future).map((d) => {
     const tr = el('tr');
-    tr.append(el('td', fmtDay(d.date, { weekday: 'short', month: 'short', day: 'numeric' })), ...[d.activeMin, d.sitMin, d.standMin].map((v) => el('td', hm(v), 'n')));
+    tr.append(
+      el('td', fmtDay(d.date, { weekday: 'short', month: 'short', day: 'numeric' })),
+      ...[d.activeMin, d.sitMin, d.standMin].map((v) => el('td', hm(v), 'n')),
+      el('td', d.glasses ? String(d.glasses) : '–', 'n'),
+    );
     return tr;
   });
   $('#dayTable').replaceChildren(el('thead'), el('tbody'));

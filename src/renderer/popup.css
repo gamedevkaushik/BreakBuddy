@@ -7,6 +7,7 @@
   font-family: system-ui, -apple-system, 'Segoe UI', Roboto, Ubuntu, sans-serif;
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; } /* or .timer's display: flex shows a stale timer on reminders without one */
 html, body { margin: 0; background: var(--bg); color: var(--fg); overflow: hidden; user-select: none; }
 .card { padding: 16px 18px 14px; -webkit-app-region: drag; border-left: 4px solid var(--accent); min-height: 100vh; }
 .card[data-kind='eyes'] { --accent: #58a6ff; }
@@ -14,6 +15,7 @@ html, body { margin: 0; background: var(--bg); color: var(--fg); overflow: hidde
 .card[data-kind='rest'] { --accent: #39c5bb; }
 .card[data-kind='long'] { --accent: #f778ba; }
 .card[data-kind='meal'] { --accent: #ff7b72; }
+.card[data-kind='water'] { --accent: #56d4dd; }
 .card[data-kind='wrap'] { --accent: #a371f7; }
 header { display: flex; align-items: center; gap: 10px; }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--accent); flex: none; }

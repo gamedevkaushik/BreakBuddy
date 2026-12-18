@@ -3,6 +3,7 @@
 const $ = (id) => document.getElementById(id);
 let countdown = null;
 let autoClose = null;
+let snoozeMin = 5;
 
 function fmt(sec) {
   const s = Math.max(0, Math.ceil(sec));
@@ -50,7 +51,10 @@ function show({ reminder, sound }) {
       return li;
     }),
   );
-  $('done').textContent = 'Done';
+  // Water: "Drank a glass" and a longer snooze.
+  $('done').textContent = reminder.doneLabel || 'Done';
+  snoozeMin = Number(reminder.snoozeMin) || 5;
+  $('snooze').textContent = `Snooze ${snoozeMin} min`;
   const keep = reminder.keepGoing;
   $('keep').hidden = !keep;
   if (keep) $('keep').textContent = `Keep ${keep.posture === 'sit' ? 'sitting' : 'standing'} +${keep.minutes} min`;
@@ -92,7 +96,7 @@ $('keep').addEventListener('click', () => {
 });
 $('snooze').addEventListener('click', () => {
   clearTimers();
-  window.bb.snooze(5);
+  window.bb.snooze(snoozeMin);
 });
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape') {

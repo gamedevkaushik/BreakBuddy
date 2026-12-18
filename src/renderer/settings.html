@@ -170,6 +170,19 @@
         <div id="meals" class="meals"></div>
         <button type="button" id="addMeal" class="ghost">+ Add meal</button>
       </section>
+
+      <section class="card">
+        <div class="head">
+          <h2>Water</h2>
+          <label class="switch"><input type="checkbox" data-path="water.enabled" aria-label="Water reminders" /><span></span></label>
+        </div>
+        <p class="hint">A reminder to drink, until you reach your goal for the day. Click <b>Drank a glass</b> on the reminder, or
+          <b>I drank a glass of water</b> in the tray menu, to count one.</p>
+        <div class="dep row" data-dep="water.enabled">
+          <label>Every <span class="num"><input type="number" min="15" max="240" data-path="water.everyMin" /> min</span></label>
+          <label>Goal <span class="num"><input type="number" min="1" max="20" data-path="water.goal" /> glasses a day</span></label>
+        </div>
+      </section>
     </div>
 
     <div class="panel" role="tabpanel" id="panel-reminders" aria-labelledby="tab-reminders" hidden>
@@ -191,6 +204,7 @@
           <button type="button" class="ghost" data-test="eyes">Eyes</button>
           <button type="button" class="ghost" data-test="long">Long break</button>
           <button type="button" class="ghost" data-test="meal">Meal</button>
+          <button type="button" class="ghost" data-test="water">Water</button>
         </div>
       </section>
 
@@ -257,7 +271,7 @@
       <section class="card">
         <div class="head"><h2>What you did with your reminders</h2></div>
         <table class="resp" id="respTable"></table>
-        <p class="hint"><b>Closed by itself</b>: its timer ran out and the pop-up closed. <b>Kept going</b>: you chose Keep sitting or
+        <p class="hint"><b>Done</b> for water is Drank a glass. <b>Closed by itself</b>: its timer ran out and the pop-up closed. <b>Kept going</b>: you chose Keep sitting or
           Keep standing. <b>Skipped</b>: the emergency exit of a full-screen break. <b>No answer</b>: replaced by a newer reminder,
           shown only as a notification, or still open when BreakBuddy quit. A snoozed reminder comes back, so it can have two answers.</p>
       </section>

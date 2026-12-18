@@ -17,7 +17,7 @@ npm run dist:mac          # build .dmg on a Mac; dist:win / dist:linux on those 
 Headless smoke test (used in CI on Linux): `BREAKBUDDY_SELFTEST=/tmp/bbtest xvfb-run -a npx electron --no-sandbox --disable-gpu .`
 It opens the tray, a pop-up and the settings window, edits a setting and switches the setup through the UI, then for each
 setup switches from the tray, shows its cycle reminder in the real pop-up and undoes it from the tray, clicks every
-Settings tab, runs a full-screen break in cover mode (left with the real emergency hold) and in lock mode (can't be
+Settings tab, sets a water goal and counts glasses from the water pop-up and the tray, runs a full-screen break in cover mode (left with the real emergency hold) and in lock mode (can't be
 closed, unlocks when its timer ends), and feeds a made-up release list to the update check (it never goes online). It writes `report.json`
 and screenshots into that folder, then exits 0/1 (fails itself after 90 s). It keeps its settings in `<folder>/userdata`,
 never the real install's, with working hours and meal reminders off so it passes at any time of day. Only screenshot visible windows:
@@ -29,7 +29,10 @@ on Linux `capturePage()` of a hidden window never settles.
   Movement cycle depends on `settings.setup`: `sitStand` sit -> stand -> move (`advanceSitStand`); the single-posture
   setups `sitOnly` (sit -> move), `standOnly` (stand -> rest) and `home` (sit -> move) use `cycles.<setup>` (`advanceSingle`).
   `sitStand.enabled` switches the cycle on/off for every setup; `sitStand.graceMin` is shared. Sit-stand cycle, 20-20-20 eye breaks (merged into the stand reminder when they coincide, deferred if a cycle
-  reminder is <= 3 min away), long breaks, meals (once per working session, 30-min window), end-of-day nudge, working
+  reminder is <= 3 min away), long breaks, meals (once per working session, 30-min window), water (`waterReminder`:
+  every `water.everyMin` until `water.goal` glasses; it waits rather than pile onto another reminder: not with one, within
+  3 min after one, during a movement break or 3 min before a cycle reminder; Done = "Drank a glass" = `drankWater()`,
+  also in the tray; never full screen), end-of-day nudge, working
   hours incl. overnight shifts (a shift belongs to the day it started), idle/sleep gaps reset timers, pause / pause for
   session / snooze. A new day (meals, nudge, totals) starts after off-hours, or at midnight when there are none.
   Changing settings restarts only the timers whose own settings changed.
@@ -41,7 +44,7 @@ on Linux `capturePage()` of a hidden window never settles.
   `SettingsStore` (atomic write to `settings.json` in Electron's userData folder).
 - `src/history.js`: daily history, pure: one record per working day (`normalizeDay`, `addDay` merges a date, `prune` by
   `history.keepDays`), `HistoryStore` (`history.json`) and `TodayStore` (`today.json`). The scheduler keeps today's
-  totals in `state.stats` (`sitMin`/`standMin`, counts of reminders shown, `responses[kind][done|snoozed|kept|skipped|auto]`),
+  totals in `state.stats` (`sitMin`/`standMin`, `glasses`, counts of reminders shown, `responses[kind][done|snoozed|kept|skipped|auto]`),
   closes a day into `state.closedDays` at `newShift()`, and `snapshot()` / `Scheduler.restore()` carry today across a
   restart: the time the app wasn't running counts like sleep (short gap: timers carry on; long: they restart). main.js
   saves `today.json` once a minute, on response, suspend and quit, and records responses from the pop-up / full-screen
@@ -80,7 +83,8 @@ on Linux `capturePage()` of a hidden window never settles.
 ## Conventions
 
 - Keep scheduler logic pure and covered by tests; Electron code stays thin.
-- Renderer code never uses innerHTML with data; use textContent. Keep the CSP meta tags.
+- Renderer code never uses innerHTML with data; use textContent. Keep the CSP meta tags. Every renderer stylesheet keeps
+  `[hidden] { display: none !important; }`: without it a `display` rule wins over `hidden` (the pop-up showed a stale timer bar).
 - No telemetry: everything stays on the user's machine. This is a selling point. The one network request is the update
   check (GitHub's public release list, no user data, can be switched off); don't add others without asking.
 - Settings schema changes: add the default in `DEFAULTS`, handle it in `normalize()`, add a control in
@@ -91,7 +95,7 @@ on Linux `capturePage()` of a hidden window never settles.
 
 Pre-1.0: versions stay 0.x (GitHub pre-releases) until the owner decides it's ready for a public 1.0.
 
-Done: everything above; 75 unit tests passing; smoke test passing on Linux.
+Done: everything above; 86 unit tests passing; smoke test passing on Linux.
 **macOS:** runs from source and packaged (Apple silicon, Dec 2026; the self-test passes in both). Not yet checked on a Mac:
 opening a downloaded copy past Gatekeeper, the notifications permission, start at sign-in.
 Mac builds are signed ad hoc (`mac.identity: "-"`), not with an Apple certificate. Don't remove it without a real one:
@@ -110,6 +114,6 @@ scripts it hasn't approved (`npm install-scripts approve electron`).
 - Code signing: Windows certificate and Apple Developer ID + notarization (secrets go in `release.yml`) to remove
   SmartScreen / Gatekeeper warnings.
 - Auto-update (electron-updater against GitHub Releases).
-- Editable stretch list; hydration reminder; global shortcut to pause;
+- Editable stretch list; global shortcut to pause;
   multi-monitor pop-up placement (currently primary display); localization.
 - GNOME needs the AppIndicator extension for tray icons; consider documenting a fallback.

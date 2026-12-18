@@ -413,7 +413,7 @@ ipcMain.on('popup:snooze', (_e, minutes) => {
   if (currentReminder) {
     recordResponse(currentReminder, 'snoozed');
     const { snoozed, ...rest } = currentReminder;
-    scheduler.snooze(rest, Number(minutes) || 5, new Date());
+    scheduler.snooze(rest, Math.min(60, Math.max(1, Number(minutes) || 5)), new Date());
   }
   nextPopup();
 });
@@ -530,6 +530,31 @@ function todayMoves(s) {
   return `${s.move} ${setup === 'standOnly' ? 'rests' : 'moves'}`;
 }
 
+function waterToday() {
+  const w = scheduler.water();
+  return w ? `, ${w.glasses} of ${w.goal} glasses` : '';
+}
+
+/** "I drank a glass of water": counts a glass and drops a water pop-up that is waiting or on screen. */
+function waterItems() {
+  if (!scheduler.water()) return [];
+  return [{ label: 'I drank a glass of water', click: () => drankWater() }];
+}
+
+function drankWater() {
+  const now = new Date();
+  popupQueue = popupQueue.filter((r) => r.kind !== 'water');
+  if (currentReminder && currentReminder.kind === 'water' && !currentReminder.test) {
+    // The water pop-up on screen, answered from the tray: the same as its "Drank a glass".
+    scheduler.recordResponse(currentReminder, 'done', now);
+    nextPopup();
+  } else {
+    scheduler.drankWater(now);
+  }
+  saveHistory(now, true);
+  refreshTray();
+}
+
 function buildMenu() {
   const lines = scheduler.status(new Date(), lastMode);
   const s = scheduler.state.stats;
@@ -541,9 +566,10 @@ function buildMenu() {
     ...(update.state === 'available'
       ? [{ label: `Update available: ${update.latest.version}…`, click: () => openUpdatePage() }, { type: 'separator' }]
       : []),
-    { label: `Today: ${fmtMin(s.activeMin)} active, ${todayMoves(s)}, ${breaks} breaks`, enabled: false },
+    { label: `Today: ${fmtMin(s.activeMin)} active, ${todayMoves(s)}, ${breaks} breaks${waterToday()}`, enabled: false },
     { type: 'separator' },
     ...postureItems(),
+    ...waterItems(),
     {
       label: 'I just took a break',
       click: () => {
@@ -674,6 +700,7 @@ function sampleReminder(kind) {
     eyes: { kind, title: '20-20-20 eye break', lines: ['Look at something about 6 m (20 ft) away for 20 seconds.', tip], sticky: false, countdownSec: 20 },
     long: { kind, title: `Long break: ${c.longBreak.durationMin} minutes`, lines: ['Leave the desk: walk (outside if you can), drink water, look far away.'], sticky: true, countdownSec: c.longBreak.durationMin * 60 },
     meal: { kind, title: `${(c.meals[0] && c.meals[0].label) || 'Meal'} break`, lines: ['Step away from the desk for 30 minutes or more.'], sticky: true },
+    water: { kind, title: 'Drink some water', lines: [`Your goal is ${c.water.goal} glasses today.`, 'Keep a glass or bottle on the desk to make it easy.'], sticky: false, doneLabel: 'Drank a glass', snoozeMin: 15 },
   };
   if (kind === 'fullscreen') return { ...cycleBreak, test: true, forceFullScreen: true };
   return { ...(samples[kind] || samples.stand), test: true };
@@ -805,7 +832,15 @@ function selfTestSetup(t, step, shots) {
         if (!currentReminder.keepGoing) throw new Error('no keep-going offer');
         if (!popupWin.isVisible()) throw new Error('pop-up hidden');
       });
-      return capture(popupWin, `popup-${t.setup}`, shots);
+      return popupWin.webContents
+        .executeJavaScript(`getComputedStyle(document.getElementById('timer')).display`)
+        .then((display) => {
+          step(`${name}: timer bar only with a timer`, () => {
+            const want = currentReminder.countdownSec > 0 ? 'flex' : 'none';
+            if (display !== want) throw new Error(`timer bar display ${display}, expected ${want}`);
+          });
+          return capture(popupWin, `popup-${t.setup}`, shots);
+        });
     })
     .then(() => {
       const labels = menuLabels();
@@ -948,6 +983,59 @@ function selfTestFullScreen(step, shots) {
 }
 
 /** History: a real Done click is recorded, today.json restores, a finished day reaches history.json, Settings shows it, Clear empties it. */
+/** Water: a goal set in Settings, the real reminder in the pop-up, its "Drank a glass", and the tray item. */
+async function selfTestWater(step, shots) {
+  openSettings('breaks');
+  await wait(800);
+  await settingsWin.webContents.executeJavaScript(
+    `(() => { const el = document.querySelector('[data-path="water.goal"]'); el.value = '6'; el.dispatchEvent(new Event('input')); return true; })()`,
+  );
+  await wait(1200);
+  step('water: Settings saves the goal', () => {
+    if (store.data.water.goal !== 6 || scheduler.settings.water.goal !== 6) throw new Error(`goal ${store.data.water.goal}`);
+    if (!store.data.water.enabled) throw new Error('water reminders are off');
+  });
+  // Bring the reminder forward (its timing is covered by the unit tests), away from the movement cycle.
+  const now = new Date();
+  scheduler.enterPhase(scheduler.workPosture(), now);
+  scheduler.state.lastWater = new Date(now.getTime() - 61 * 60000);
+  scheduler.state.lastOther = null;
+  const glasses = scheduler.state.stats.glasses;
+  const reminder = scheduler.waterReminder(now, false);
+  step('water: reminder due', () => {
+    if (!reminder || reminder.kind !== 'water') throw new Error(JSON.stringify(reminder));
+  });
+  if (!reminder) return;
+  showReminder(reminder);
+  await wait(800);
+  const buttons = await popupWin.webContents.executeJavaScript(
+    `({ done: document.getElementById('done').textContent, snooze: document.getElementById('snooze').textContent, title: document.getElementById('title').textContent,
+      timer: getComputedStyle(document.getElementById('timer')).display })`,
+  );
+  step('water: pop-up shows Drank a glass', () => {
+    if (!popupWin.isVisible()) throw new Error('pop-up hidden');
+    if (buttons.done !== 'Drank a glass' || buttons.snooze !== 'Snooze 15 min' || buttons.title !== 'Drink some water') throw new Error(JSON.stringify(buttons));
+    // No timer on this reminder: the bar left from an earlier pop-up must not show.
+    if (buttons.timer !== 'none') throw new Error(`timer bar shown (${buttons.timer})`);
+  });
+  await capture(popupWin, 'popup-water', shots);
+  await popupWin.webContents.executeJavaScript(`document.getElementById('done').click()`);
+  await wait(500);
+  step('water: Drank a glass counts one', () => {
+    if (scheduler.state.stats.glasses !== glasses + 1) throw new Error(`glasses ${glasses} -> ${scheduler.state.stats.glasses}`);
+    if (currentReminder && currentReminder.kind === 'water') throw new Error('water pop-up still showing');
+  });
+  const item = buildMenu().items.find((i) => i.label === 'I drank a glass of water');
+  step('water: tray item counts one', () => {
+    if (!item) throw new Error(`no tray item in ${JSON.stringify(menuLabels())}`);
+    item.click();
+    if (scheduler.state.stats.glasses !== glasses + 2) throw new Error(`glasses ${scheduler.state.stats.glasses}`);
+    const today = menuLabels().find((l) => l.startsWith('Today:'));
+    if (!today.endsWith(`, ${glasses + 2} of 6 glasses`)) throw new Error(today);
+    if (!scheduler.status(new Date()).some((l) => /^Water in (59m|1h 00m)$/.test(l))) throw new Error(JSON.stringify(scheduler.status(new Date())));
+  });
+}
+
 async function selfTestHistory(step, shots) {
   const fs = require('fs');
   const dir = app.getPath('userData');
@@ -982,8 +1070,9 @@ async function selfTestHistory(step, shots) {
       activeMin: active,
       sitMin: Math.round(active * 0.6),
       standMin: Math.round(active * 0.25),
-      shown: { stand: 9, move: 7, eyes: 10, long: 2, meal: 1 },
-      responses: { stand: { done: 6, kept: 2 }, move: { done: 3, auto: 3 }, eyes: { auto: 7 }, long: { done: 1, snoozed: 1 }, meal: { done: 1 } },
+      glasses: 3 + (n % 5),
+      shown: { stand: 9, move: 7, eyes: 10, long: 2, meal: 1, water: 6 },
+      responses: { stand: { done: 6, kept: 2 }, move: { done: 3, auto: 3 }, eyes: { auto: 7 }, long: { done: 1, snoozed: 1 }, meal: { done: 1 }, water: { done: 3, auto: 2 } },
     });
   }
   tick();
@@ -1030,7 +1119,7 @@ async function selfTestHistory(step, shots) {
     if (tip.hidden || !/Sitting \d/.test(tip.text)) throw new Error(JSON.stringify(tip));
   });
   step('history: the History tab shows a report', () => {
-    if (shown.tiles.length !== 4 || !shown.tiles[0].startsWith('Active time')) throw new Error(JSON.stringify(shown.tiles));
+    if (shown.tiles.length !== 5 || !shown.tiles[0].startsWith('Active time') || !/^Water \d+ /.test(shown.tiles[4])) throw new Error(JSON.stringify(shown.tiles));
     if (shown.days < 1 || shown.bars < 1) throw new Error(`days ${shown.days}, bars ${shown.bars}`);
     if (!/Active \d/.test(shown.tip)) throw new Error(`tooltip: ${shown.tip}`);
     if (shown.rows < 1) throw new Error('no reminder rows');
@@ -1117,6 +1206,7 @@ function runSelfTest() {
       .then(() => SELFTEST_TABS.reduce((p, tab) => p.then(() => selfTestTab(tab, step, shots)), Promise.resolve()))
       .then(() => selfTestUpdate(step, shots))
       .then(() => selfTestFullScreen(step, shots))
+      .then(() => selfTestWater(step, shots))
       .then(() => selfTestHistory(step, shots))
       .catch((err) => report.steps.push({ name: 'settings interaction', ok: false, error: String(err) }))
       .then(() => capture(settingsWin, 'settings', shots))

@@ -12,7 +12,7 @@
  * without a timer (stand, meal) always shows Done: there is nothing to wait for.
  */
 
-/** Which full-screen switch a reminder kind belongs to. The end-of-day nudge is never full screen. */
+/** Which full-screen switch a reminder kind belongs to. The end-of-day nudge and water are never full screen. */
 const GROUP = { stand: 'cycle', move: 'cycle', rest: 'cycle', eyes: 'eyes', long: 'long', meal: 'meal' };
 
 /** Longest timer a "Try one" sample may lock the screen for. */
@@ -38,6 +38,7 @@ const LABEL = {
   eyes: 'Eye break',
   long: 'Long break',
   meal: 'Meal break',
+  water: 'Water',
   wrap: 'End of day',
 };
 
