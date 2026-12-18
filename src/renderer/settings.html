@@ -210,6 +210,22 @@
 
       <section class="card">
         <div class="head">
+          <h2>Calls and meetings</h2>
+          <label class="switch"><input type="checkbox" data-path="calls.enabled" aria-label="Wait during calls and meetings" /><span></span></label>
+        </div>
+        <p class="hint">While an app is using your microphone or camera (Zoom, Teams, Slack, Discord, a meeting in the browser, ...),
+          reminders wait, and you get one catch-up reminder when the call ends. BreakBuddy only asks whether the microphone or
+          camera is in use: it never hears or sees anything. Listening in with both off? Use <b>I'm in a meeting</b> in the tray
+          menu. Call time shows in History.</p>
+        <div id="ignoredApps" class="meals" hidden>
+          <p class="hint">Never counted as a call (added with <b>Never count … as a call</b> in the tray menu):</p>
+          <div id="ignoredList" class="meals"></div>
+        </div>
+        <p class="status" id="callStatus" aria-live="polite"></p>
+      </section>
+
+      <section class="card">
+        <div class="head">
           <h2>Full-screen breaks</h2>
           <label class="switch"><input type="checkbox" data-path="fullScreen.enabled" /><span></span></label>
         </div>

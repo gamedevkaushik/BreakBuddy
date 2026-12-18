@@ -1,7 +1,7 @@
 {
   "name": "breakbuddy",
   "productName": "BreakBuddy",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Break reminders for long desk days: sit-stand cycles, 20-20-20 eye breaks, long breaks and meals.",
   "main": "src/main.js",
   "author": "BreakBuddy contributors",
@@ -13,6 +13,7 @@
   "repository": { "type": "git", "url": "https://github.com/gamedevkaushik/BreakBuddy.git" },
   "bugs": "https://github.com/gamedevkaushik/BreakBuddy/issues",
   "scripts": {
+    "prestart": "node scripts/build-helpers.js",
     "start": "electron .",
     "test": "node --test test/*.test.js",
     "icons": "python3 scripts/make_icons.py",
@@ -31,6 +32,7 @@
     "copyright": "MIT License",
     "directories": { "output": "dist", "buildResources": "build" },
     "files": ["src/**/*", "assets/**/*", "package.json", "LICENSE"],
+    "beforePack": "scripts/build-helpers.js",
     "win": {
       "target": [{ "target": "nsis", "arch": ["x64", "arm64"] }],
       "icon": "build/icon.ico"
@@ -46,7 +48,8 @@
       "icon": "build/icon.png",
       "identity": "-",
       "hardenedRuntime": false,
-      "extendInfo": { "LSUIElement": true }
+      "extendInfo": { "LSUIElement": true },
+      "extraResources": [{ "from": "native/bin/mic-in-use", "to": "mic-in-use" }]
     },
     "dmg": { "artifactName": "BreakBuddy-${version}-${arch}.${ext}" },
     "linux": {

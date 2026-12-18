@@ -9,6 +9,8 @@ const { movesFor, tipsFor } = require('./content');
 const { OUTCOMES, KINDS, emptyShown, emptyResponses, dayString } = require('./history');
 
 const MIN = 60 * 1000;
+/** Reminders wait at most this long for one call: an app that keeps the microphone on all day mustn't stop them for good. */
+const CALL_MAX_MIN = 180;
 
 function parseHM(s) {
   const [h, m] = s.split(':').map(Number);
@@ -88,6 +90,9 @@ class Scheduler {
       lastLong: now,
       lastWater: now,
       lastOther: null, // when a reminder other than water last went on screen
+      call: null, // { since, app, countedMin }: in a call or meeting, reminders wait
+      lastCall: null, // { start, end, min, tooLong }: the call that just ended, for the catch-up reminder
+      callCapped: null, // start time (ms) of the call that reached CALL_MAX_MIN: no longer held for
       lastTick: now,
       pausedUntil: null,
       pausedForSession: false,
@@ -112,6 +117,8 @@ class Scheduler {
       activeMin: 0,
       sitMin: 0,
       standMin: 0,
+      callMin: 0,
+      calls: 0,
       stand: 0,
       move: 0,
       eyes: 0,
@@ -218,6 +225,9 @@ class Scheduler {
       st.lastLong = date(s.lastLong, now);
       st.lastWater = date(s.lastWater, now);
       st.lastOther = date(s.lastOther, null);
+      st.call = null; // detection starts again after a restart
+      st.lastCall = null;
+      st.callCapped = null;
       st.lastTick = date(s.lastTick, now) > now ? now : date(s.lastTick, now);
       st.pausedUntil = date(s.pausedUntil, null);
       st.pausedForSession = s.pausedForSession === true;
@@ -388,6 +398,50 @@ class Scheduler {
     this.state.snoozed.push({ due: new Date(now.getTime() + minutes * MIN), reminder });
   }
 
+  /**
+   * From call detection (main.js): the call now ({ since, app }) or null. While in a call no reminder
+   * shows and time without typing isn't time away. When it ends, the next reminder says how long it was.
+   */
+  setCall(call, now = new Date(), endedAt = now) {
+    const st = this.state;
+    if (call) {
+      const since = call.since || now;
+      if (st.callCapped === since.getTime()) return; // this call already reached the limit
+      if (!st.call) st.call = { since, app: call.app || null, countedMin: 0 };
+      else if (call.app && !st.call.app) st.call.app = call.app;
+      if ((now - st.call.since) / MIN >= CALL_MAX_MIN) {
+        // Reminders come back; the next one says why.
+        st.callCapped = st.call.since.getTime();
+        this.endCall(now, true);
+      }
+      return;
+    }
+    st.callCapped = null;
+    if (st.call) this.endCall(endedAt instanceof Date && endedAt <= now ? endedAt : now, false);
+  }
+
+  endCall(end, tooLong) {
+    const st = this.state;
+    if (st.call.countedMin > 0) {
+      st.stats.calls += 1;
+      st.lastCall = { start: st.call.since, end, min: Math.max(0, (end - st.call.since) / MIN), tooLong };
+    }
+    st.call = null;
+  }
+
+  /** "Not in a call" (a false alarm): it never happened. */
+  cancelCall() {
+    const st = this.state;
+    if (!st.call) return false;
+    st.stats.callMin = Math.max(0, st.stats.callMin - st.call.countedMin);
+    st.call = null;
+    return true;
+  }
+
+  inCall() {
+    return Boolean(this.state.call);
+  }
+
   isPaused() {
     return Boolean(this.state.pausedUntil || this.state.pausedForSession);
   }
@@ -395,6 +449,21 @@ class Scheduler {
   /** Returns { reminders: [...], mode } */
   tick(now = new Date(), idleSeconds = 0) {
     const result = this.step(now, idleSeconds);
+    // After a call: the first reminder says how long it was. Nothing came due within 5 minutes: forget it.
+    const lc = this.state.lastCall;
+    if (lc && result.reminders.length) {
+      const r = result.reminders[0];
+      const intro = lc.tooLong
+        ? [
+            `Reminders waited ${fmtMin(lc.min)} for a call, the most they wait.`,
+            'Not in a call? An app may be keeping your microphone or camera on: see Settings → Reminders.',
+          ]
+        : [`You were in a call for ${fmtMin(lc.min)}.`];
+      result.reminders[0] = { ...r, lines: [...intro, ...r.lines] };
+      this.state.lastCall = null;
+    } else if (lc && (now - lc.end) / MIN > 5) {
+      this.state.lastCall = null;
+    }
     // Count what goes on screen; a snoozed reminder coming back was already counted.
     for (const r of result.reminders) {
       if (!r.snoozed && r.kind in this.state.stats.shown) this.state.stats.shown[r.kind] += 1;
@@ -438,6 +507,15 @@ class Scheduler {
 
     if (this.isPaused()) return { reminders: out, mode: 'paused' };
 
+    // In a call or meeting: at the desk (not typing isn't being away), and every reminder waits.
+    if (st.call) {
+      st.awaySince = null;
+      const g = this.countActive(gapMin);
+      st.stats.callMin += g;
+      st.call.countedMin += g;
+      return { reminders: out, mode: 'call' };
+    }
+
     // Away from the keyboard: that is a break, restart the clocks when they return.
     const idleMin = idleSeconds / 60;
     if (idleMin >= cfg.idle.resetMin) {
@@ -451,11 +529,7 @@ class Scheduler {
       this.reset(now, away >= cfg.idle.longBreakMin);
     }
 
-    // A gap of 3 min or more was time away (handled above), not time at the desk.
-    const activeGap = gapMin >= 3 ? 0 : Math.min(Math.max(gapMin, 0), 1.5);
-    st.stats.activeMin += activeGap;
-    if (cfg.sitStand.enabled && st.phase === 'sit') st.stats.sitMin += activeGap;
-    if (cfg.sitStand.enabled && st.phase === 'stand') st.stats.standMin += activeGap;
+    this.countActive(gapMin);
 
     // Snoozed reminders come back first.
     const due = st.snoozed.filter((s) => s.due <= now);
@@ -471,7 +545,10 @@ class Scheduler {
       const key = meal.time;
       const t = parseHM(meal.time);
       const m = minuteOfDay(now);
-      const inWindow = m >= t && m < t + 30;
+      // A meal time that fell in a call still gets its reminder when the call ends.
+      const lc = st.lastCall;
+      const afterCall = lc && (now - lc.end) / MIN < 5 && m >= t && m < t + 30 + lc.min;
+      const inWindow = (m >= t && m < t + 30) || afterCall;
       if (inWindow && !st.mealsShown.has(key)) {
         st.mealsShown.add(key);
         st.stats.meal += 1;
@@ -546,6 +623,17 @@ class Scheduler {
     if (water) out.push(water);
 
     return { reminders: out, mode: 'active' };
+  }
+
+  /** Time at the desk since the last tick, into today's totals. A gap of 3 min or more was time away, not desk time. */
+  countActive(gapMin) {
+    const cfg = this.settings;
+    const st = this.state;
+    const g = gapMin >= 3 ? 0 : Math.min(Math.max(gapMin, 0), 1.5);
+    st.stats.activeMin += g;
+    if (cfg.sitStand.enabled && st.phase === 'sit') st.stats.sitMin += g;
+    if (cfg.sitStand.enabled && st.phase === 'stand') st.stats.standMin += g;
+    return g;
   }
 
   /**
@@ -777,6 +865,11 @@ class Scheduler {
     }
     if (mode === 'off-hours') return ['Outside working hours'];
     if (mode === 'away') return ['Away: timers restart when you return'];
+    if (st.call) {
+      const t = st.call.since;
+      const at = `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`;
+      return [`In a call since ${at}${st.call.app ? ` (${st.call.app})` : ''}: reminders wait`];
+    }
     const lines = [];
     if (cfg.sitStand.enabled) {
       const next = this.isSingle()
@@ -797,4 +890,4 @@ class Scheduler {
   }
 }
 
-module.exports = { Scheduler, isWorkingTime, shiftDayKey, fmtMin, parseHM, breakCopy };
+module.exports = { Scheduler, CALL_MAX_MIN, isWorkingTime, shiftDayKey, fmtMin, parseHM, breakCopy };

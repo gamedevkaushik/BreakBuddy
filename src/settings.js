@@ -21,6 +21,9 @@ const DEFAULTS = Object.freeze({
   meals: [{ time: '13:00', label: 'Lunch' }],
   // Water: a reminder every everyMin until the day's goal (glasses) is reached.
   water: { enabled: true, everyMin: 60, goal: 8 },
+  // Calls and meetings: reminders wait while an app is using the microphone (nothing is recorded).
+  // ignoreApps: apps never counted as a call (Windows and Linux name the app; e.g. a noise-cancelling tool).
+  calls: { enabled: true, ignoreApps: [] },
   idle: { resetMin: 5, longBreakMin: 10 },
   workdayNudge: { enabled: true, hours: 9 },
   reminders: { style: 'popup', sound: true },
@@ -142,6 +145,16 @@ function normalize(input) {
       enabled: bool(g('water').enabled, d.water.enabled),
       everyMin: num(g('water').everyMin, d.water.everyMin, 15, 240),
       goal: num(g('water').goal, d.water.goal, 1, 20),
+    },
+    calls: {
+      enabled: bool(g('calls').enabled, d.calls.enabled),
+      ignoreApps: Array.isArray(g('calls').ignoreApps)
+        ? g('calls')
+            .ignoreApps.filter((a) => typeof a === 'string' && a.trim())
+            .map((a) => a.trim().slice(0, 60))
+            .filter((a, i, all) => all.findIndex((b) => b.toLowerCase() === a.toLowerCase()) === i)
+            .slice(0, 20)
+        : [],
     },
     idle: {
       resetMin: num(g('idle').resetMin, d.idle.resetMin, 1, 60),

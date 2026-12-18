@@ -25,6 +25,8 @@ const { applyStartAtLogin } = require('./autostart');
 const { enqueue, slot } = require('./popupQueue');
 const { presentation, EMERGENCY_HOLD_MS } = require('./presentation');
 const { RELEASES_API, RELEASES_PAGE, DAY_MS, newerRelease, safeReleaseUrl, checkDue } = require('./updates');
+const { CallDetector, withoutIgnored } = require('./calls');
+const { createProbe } = require('./callProbe');
 
 const TICK_MS = 15 * 1000;
 const PROJECT_URL = 'https://github.com/gamedevkaushik/BreakBuddy';
@@ -56,6 +58,14 @@ let popupWin = null;
 let popupReady = false;
 let popupQueue = [];
 let currentReminder = null;
+// Calls and meetings (see calls.js). The self-test feeds made-up samples and starts and ends calls at once.
+const callDetector = new CallDetector(SELFTEST ? { startSec: 0, endSec: 0 } : undefined);
+let callProbe = null;
+let callProbing = false;
+let callSample; // the last answer from the probe: { inUse, mic, camera, apps }, null if it can't tell, undefined before the first
+let selfTestSample = { inUse: false, mic: false, camera: false, apps: [] };
+let manualMeeting = null; // "I'm in a meeting": { since, until }
+let selfTestRealProbe; // what the real check answered in the self-test
 let lastMode = 'active';
 let lockedAt = null;
 let timer = null;
@@ -77,12 +87,124 @@ function idleSeconds() {
 function tick() {
   if (!SELFTEST && checkDue(store.data.updates.autoCheck, lastUpdateAttempt, Date.now())) checkForUpdates(false);
   const now = new Date();
+  checkCalls();
+  applyCall(now);
   const { reminders, mode } = scheduler.tick(now, idleSeconds());
   lastMode = mode;
   saveHistory(now);
   for (const r of reminders) showReminder(r);
   refreshTray();
 }
+
+// ------------------------------------------------------------------- calls
+
+/** Ask the system whether a microphone or camera is in use; the answer is applied when it comes. */
+function checkCalls() {
+  if (!store.data.calls.enabled || callProbing) return;
+  callProbing = true;
+  const sample = SELFTEST ? Promise.resolve(selfTestSample) : (callProbe || (callProbe = createProbe(app))).check();
+  sample
+    .then((s) => {
+      callSample = s;
+      const r = callDetector.update(withoutIgnored(s, store.data.calls.ignoreApps), new Date());
+      applyCall(new Date(), r.ended ? r.ended.until : undefined);
+    })
+    .catch(() => {})
+    .finally(() => {
+      callProbing = false;
+    });
+}
+
+/** The call now: detected, or marked with "I'm in a meeting". */
+function currentCall(now) {
+  if (store.data.calls.enabled && callDetector.call) return callDetector.call;
+  if (manualMeeting && now < manualMeeting.until) return { since: manualMeeting.since, app: null };
+  return null;
+}
+
+function applyCall(now = new Date(), endedAt = undefined) {
+  if (manualMeeting && now >= manualMeeting.until) manualMeeting = null;
+  const was = scheduler.inCall();
+  scheduler.setCall(currentCall(now), now, endedAt);
+  if (!was && scheduler.inCall()) clearScreenForCall();
+  if (was !== scheduler.inCall()) callsChanged();
+}
+
+/** The tray and an open Settings window show whether a call is on. */
+function callsChanged() {
+  refreshTray();
+  if (settingsWin && !settingsWin.isDestroyed()) settingsWin.webContents.send('calls:changed');
+}
+
+/** A call started: put away the pop-up and any full-screen break. They aren't answered; the catch-up comes after. */
+function clearScreenForCall() {
+  popupQueue = [];
+  currentReminder = null;
+  if (popupWin && !popupWin.isDestroyed()) popupWin.hide();
+  closeBreakWindows();
+}
+
+function startMeeting(minutes) {
+  const now = new Date();
+  manualMeeting = { since: now, until: new Date(now.getTime() + minutes * 60000) };
+  applyCall(now);
+  refreshTray();
+}
+
+function endCall() {
+  if (manualMeeting) {
+    manualMeeting = null; // "Meeting over": a real meeting, counted
+    applyCall(new Date());
+  } else if (callDetector.call) {
+    callDetector.ignore(); // "Not in a call": a false alarm, not counted
+    scheduler.cancelCall();
+  }
+  callsChanged();
+}
+
+/** "Never count Krisp as a call": for an app that keeps the microphone or camera on (Windows and Linux name it). */
+function ignoreCallApp(name) {
+  const ignoreApps = [...store.data.calls.ignoreApps, name];
+  const saved = store.save({ ...store.data, calls: { ...store.data.calls, ignoreApps } });
+  scheduler.updateSettings(saved, new Date());
+  pushSettingsToWindow(saved);
+  callDetector.ignore();
+  scheduler.cancelCall();
+  callsChanged();
+}
+
+function callItems() {
+  if (scheduler.inCall()) {
+    const apps = !manualMeeting && callDetector.call ? callDetector.call.apps.slice(0, 3) : [];
+    return [
+      { label: manualMeeting ? 'Meeting over' : 'Not in a call', click: () => endCall() },
+      ...apps.map((name) => ({ label: `Never count ${name} as a call`, click: () => ignoreCallApp(name) })),
+    ];
+  }
+  return [
+    {
+      label: "I'm in a meeting",
+      submenu: [
+        { label: '30 minutes', click: () => startMeeting(30) },
+        { label: '1 hour', click: () => startMeeting(60) },
+        { label: '2 hours', click: () => startMeeting(120) },
+      ],
+    },
+  ];
+}
+
+/** For Settings: whether detection works on this computer. */
+function callInfo() {
+  return {
+    enabled: store.data.calls.enabled,
+    checked: callSample !== undefined,
+    available: Boolean(callSample),
+    inCall: scheduler.inCall(),
+    how: (callProbe || (callProbe = createProbe(app))).name,
+  };
+}
+
+ipcMain.handle('calls:info', () => callInfo());
 
 // ------------------------------------------------------------------ history
 
@@ -570,6 +692,7 @@ function buildMenu() {
     { type: 'separator' },
     ...postureItems(),
     ...waterItems(),
+    ...callItems(),
     {
       label: 'I just took a break',
       click: () => {
@@ -1036,6 +1159,108 @@ async function selfTestWater(step, shots) {
   });
 }
 
+/** Calls: a made-up "microphone in use" starts a call, reminders wait, the catch-up comes after; the tray's meeting items. */
+async function selfTestCalls(step, shots) {
+  scheduler.updateSettings(store.save({ ...store.data, fullScreen: { ...store.data.fullScreen, enabled: false } }), new Date());
+  switchSetup('sitStand');
+  showReminder({ kind: 'eyes', title: '20-20-20 eye break', lines: ['Calls self-test'], sticky: true });
+  await wait(600);
+  selfTestSample = { inUse: true, mic: true, camera: false, apps: ['Zoom'] };
+  checkCalls();
+  await wait(500);
+  step('calls: a call puts the pop-up away', () => {
+    if (!scheduler.inCall()) throw new Error('not in a call');
+    if (currentReminder || popupWin.isVisible()) throw new Error('pop-up still showing');
+    const status = menuLabels()[0];
+    if (!/^In a call since \d\d:\d\d \(Zoom\): reminders wait$/.test(status)) throw new Error(status);
+    if (!menuLabels().includes('Not in a call')) throw new Error(JSON.stringify(menuLabels()));
+  });
+  // The stand reminder comes due during the call: it waits.
+  scheduler.state.phaseDue = new Date(Date.now() - 1000);
+  tick();
+  await wait(300);
+  step('calls: reminders wait during a call', () => {
+    if (currentReminder) throw new Error(`pop-up shows ${currentReminder.kind}`);
+    if (lastMode !== 'call') throw new Error(`mode ${lastMode}`);
+  });
+  openSettings('reminders');
+  await wait(800);
+  const callText = await settingsWin.webContents.executeJavaScript(`refreshCalls().then(() => document.getElementById('callStatus').textContent)`);
+  await wait(400); // let it repaint, or the screenshot shows the text from before
+  await capture(settingsWin, 'settings-calls', shots);
+  step('calls: Settings says reminders are waiting', () => {
+    if (callText !== 'In a call now: reminders are waiting.') throw new Error(callText);
+  });
+  // Make the call last a minute so it's counted, then end it.
+  scheduler.state.call.since = new Date(Date.now() - 25 * 60000);
+  scheduler.state.call.countedMin = 25;
+  const calls = scheduler.state.stats.calls;
+  selfTestSample = { inUse: false, mic: false, camera: false, apps: [] };
+  checkCalls();
+  await wait(300);
+  tick();
+  await wait(800);
+  step('calls: one catch-up reminder after the call', () => {
+    if (scheduler.inCall()) throw new Error('still in a call');
+    if (scheduler.state.stats.calls !== calls + 1) throw new Error(`calls ${scheduler.state.stats.calls}`);
+    if (!currentReminder || currentReminder.kind !== 'stand') throw new Error(`pop-up shows ${currentReminder && currentReminder.kind}`);
+    if (!/^You were in a call for 2[56]m\.$/.test(currentReminder.lines[0])) throw new Error(currentReminder.lines[0]);
+    if (!popupWin.isVisible()) throw new Error('pop-up hidden');
+  });
+  await capture(popupWin, 'popup-after-call', shots);
+  nextPopup();
+  // "I'm in a meeting" for listening in with the microphone and camera off.
+  const meeting = buildMenu().items.find((i) => i.label === "I'm in a meeting");
+  step("calls: I'm in a meeting from the tray", () => {
+    if (!meeting) throw new Error(JSON.stringify(menuLabels()));
+    meeting.submenu.items.find((i) => i.label === '1 hour').click();
+    if (!scheduler.inCall()) throw new Error('not in a meeting');
+    const over = buildMenu().items.find((i) => i.label === 'Meeting over');
+    if (!over) throw new Error(JSON.stringify(menuLabels()));
+    over.click();
+    if (scheduler.inCall()) throw new Error('meeting not over');
+  });
+  // An app that keeps the microphone on (Windows and Linux name it): "Never count Krisp as a call".
+  selfTestSample = { inUse: true, mic: true, camera: false, apps: ['Krisp'], unnamed: false };
+  checkCalls();
+  await wait(400);
+  const never = buildMenu().items.find((i) => i.label === 'Never count Krisp as a call');
+  step('calls: Never count an app as a call', () => {
+    if (!scheduler.inCall() || !never) throw new Error(JSON.stringify(menuLabels()));
+    const calls = scheduler.state.stats.calls;
+    never.click();
+    if (scheduler.inCall()) throw new Error('still in a call');
+    if (!store.data.calls.ignoreApps.includes('Krisp')) throw new Error(JSON.stringify(store.data.calls));
+    if (scheduler.state.stats.calls !== calls) throw new Error('the false alarm was counted');
+  });
+  await wait(100);
+  checkCalls();
+  await wait(400);
+  step('calls: an ignored app no longer starts a call', () => {
+    if (scheduler.inCall()) throw new Error('in a call');
+  });
+  openSettings('reminders');
+  await wait(600);
+  const ignoredShown = await settingsWin.webContents.executeJavaScript(
+    `({ list: !document.getElementById('ignoredApps').hidden && document.getElementById('ignoredList').textContent, status: document.getElementById('callStatus').textContent })`,
+  );
+  step('calls: Settings lists the ignored app', () => {
+    if (!ignoredShown.list || !ignoredShown.list.includes('Krisp')) throw new Error(JSON.stringify(ignoredShown));
+    if (ignoredShown.status.startsWith('In a call')) throw new Error(`status still says: ${ignoredShown.status}`);
+  });
+  await capture(settingsWin, 'settings-calls-ignored', shots);
+  selfTestSample = { inUse: false, mic: false, camera: false, apps: [] };
+  checkCalls();
+  await wait(300);
+  // The real check on this computer (Linux CI usually has no pactl: then it can't tell, which is allowed there).
+  const real = await createProbe(app).check();
+  step('calls: the real microphone and camera check answers', () => {
+    if (real === null && process.platform !== 'linux') throw new Error('no answer');
+    if (real !== null && typeof real.inUse !== 'boolean') throw new Error(JSON.stringify(real));
+  });
+  selfTestRealProbe = real;
+}
+
 async function selfTestHistory(step, shots) {
   const fs = require('fs');
   const dir = app.getPath('userData');
@@ -1142,6 +1367,7 @@ function runSelfTest() {
     for (const [name, img] of shots) fs.writeFileSync(path.join(SELFTEST, `${name}.png`), img.toPNG());
     report.status = scheduler.status(new Date(), lastMode);
     report.boot = selfTestBoot;
+    report.callProbe = selfTestRealProbe;
     report.ok = report.steps.every((s) => s.ok);
     fs.writeFileSync(path.join(SELFTEST, 'report.json'), JSON.stringify(report, null, 2));
     app.exit(report.ok ? 0 : 1);
@@ -1207,6 +1433,7 @@ function runSelfTest() {
       .then(() => selfTestUpdate(step, shots))
       .then(() => selfTestFullScreen(step, shots))
       .then(() => selfTestWater(step, shots))
+      .then(() => selfTestCalls(step, shots))
       .then(() => selfTestHistory(step, shots))
       .catch((err) => report.steps.push({ name: 'settings interaction', ok: false, error: String(err) }))
       .then(() => capture(settingsWin, 'settings', shots))

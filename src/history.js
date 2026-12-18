@@ -13,7 +13,7 @@ const OUTCOMES = ['done', 'snoozed', 'kept', 'skipped', 'auto'];
 const KINDS = ['stand', 'move', 'rest', 'eyes', 'long', 'meal', 'water', 'wrap'];
 // Counts of reminders shown (move also counts the standing desk's rest breaks), minutes, glasses of water drunk,
 // and wrap: the end-of-day nudge (0 or 1).
-const STAT_KEYS = ['activeMin', 'sitMin', 'standMin', 'stand', 'move', 'eyes', 'long', 'meal', 'glasses', 'away', 'wrap'];
+const STAT_KEYS = ['activeMin', 'sitMin', 'standMin', 'callMin', 'stand', 'move', 'eyes', 'long', 'meal', 'glasses', 'calls', 'away', 'wrap'];
 
 const DAY_RE = /^\d{4}-\d{2}-\d{2}$/;
 
@@ -208,6 +208,8 @@ function report(days, kind, offset, today = new Date()) {
       standMin,
       otherMin: round1(Math.max(0, activeMin - sitMin - standMin)),
       glasses: d ? d.glasses : 0,
+      callMin: d ? Math.min(d.callMin, activeMin) : 0,
+      calls: d ? d.calls : 0,
     };
   });
   const inPeriod = p.dates.map((date) => byDate.get(date)).filter(Boolean);
@@ -222,6 +224,8 @@ function report(days, kind, offset, today = new Date()) {
     away: sum((d) => d.away),
     glasses: sum((d) => d.glasses),
     avgGlasses: daysActive ? round1(sum((d) => d.glasses) / daysActive) : 0,
+    callMin: round1(sum((d) => d.callMin)),
+    calls: sum((d) => d.calls),
   };
   const groups = REPORT_GROUPS.map((g) => {
     const row = { id: g.id, label: g.label, shown: 0 };
