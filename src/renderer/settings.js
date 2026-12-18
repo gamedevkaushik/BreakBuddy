@@ -245,6 +245,9 @@ function renderTiles(r) {
     const per = t.avgGlasses === 1 ? '1 glass' : `${t.avgGlasses} glasses`;
     $('#tiles').append(tile('Water', t.glasses ? String(t.glasses) : '–', t.glasses ? `${per} a day on average` : 'glasses'));
   }
+  if (t.calls || t.callMin >= 1) {
+    $('#tiles').append(tile('Calls and meetings', hm(t.callMin), `${t.calls} ${t.calls === 1 ? 'call' : 'calls'}, ${pct(t.callMin, t.activeMin)} of active time`));
+  }
 }
 
 /** Column per day: sitting, standing and other active time stacked from the baseline. */
@@ -320,6 +323,7 @@ function dayText(d) {
     `Sitting ${hm(d.sitMin)}`,
     `Standing ${hm(d.standMin)}`,
     `Other ${hm(d.otherMin)}`,
+    ...(d.callMin >= 1 ? [`Calls ${hm(d.callMin)}`] : []),
     ...(d.glasses ? [`Water ${d.glasses} ${d.glasses === 1 ? 'glass' : 'glasses'}`] : []),
   ];
 }
@@ -342,12 +346,13 @@ function hideTip() {
 
 function renderDayTable(r) {
   const head = el('tr');
-  for (const h of ['Day', 'Active', 'Sitting', 'Standing', 'Water']) head.append(el('th', h));
+  for (const h of ['Day', 'Active', 'Sitting', 'Standing', 'Calls', 'Water']) head.append(el('th', h));
   const rows = r.rows.filter((d) => !d.future).map((d) => {
     const tr = el('tr');
     tr.append(
       el('td', fmtDay(d.date, { weekday: 'short', month: 'short', day: 'numeric' })),
       ...[d.activeMin, d.sitMin, d.standMin].map((v) => el('td', hm(v), 'n')),
+      el('td', d.callMin >= 1 ? hm(d.callMin) : '–', 'n'),
       el('td', d.glasses ? String(d.glasses) : '–', 'n'),
     );
     return tr;
@@ -413,6 +418,21 @@ function renderHistory(info) {
   else el.textContent = `${info.days} ${info.days === 1 ? 'day' : 'days'} saved, since ${new Date(`${info.since}T12:00`).toLocaleDateString()}.`;
 }
 
+// --------------------------------------------------------------- calls
+
+function renderCalls(info) {
+  const el = $('#callStatus');
+  if (!info || !info.enabled) el.textContent = 'Off: reminders show during calls too.';
+  else if (info.inCall) el.textContent = 'In a call now: reminders are waiting.';
+  else if (!info.checked) el.textContent = 'Checking…';
+  else if (info.available) el.textContent = `Works on this computer (${info.how}). Not in a call now.`;
+  else el.textContent = `Can't check on this computer (${info.how}). Use I'm in a meeting in the tray menu.`;
+}
+
+async function refreshCalls() {
+  renderCalls(await window.bb.callInfo());
+}
+
 // ------------------------------------------------------------- updates
 
 function renderUpdate(u) {
@@ -449,6 +469,7 @@ async function save() {
   }
   settings = saved;
   renderHints();
+  refreshCalls();
   const s = $('#saved');
   s.textContent = 'Saved';
   clearTimeout(s._t);
@@ -539,6 +560,8 @@ function wire() {
   renderUpdate(data.updates);
   window.bb.onUpdateState(renderUpdate);
   renderHistory(await window.bb.historyInfo());
+  refreshCalls();
+  setInterval(refreshCalls, 15000);
   window.bb.onShowTab((t) => showTab(t));
   // The tray's "Working at" switch changes the setup while this window may be open.
   window.bb.onSettingsChanged((next) => {

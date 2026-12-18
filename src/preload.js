@@ -16,6 +16,7 @@ contextBridge.exposeInMainWorld('bb', {
   historyInfo: () => ipcRenderer.invoke('history:info'),
   clearHistory: () => ipcRenderer.invoke('history:clear'),
   historyReport: (kind, offset) => ipcRenderer.invoke('history:report', kind, offset),
+  callInfo: () => ipcRenderer.invoke('calls:info'),
 
   // full-screen break (done / snooze / keepGoing are shared with the pop-up)
   onBreakShow: (fn) => ipcRenderer.on('break:show', (_e, data) => fn(data)),

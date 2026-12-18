@@ -17,7 +17,8 @@ npm run dist:mac          # build .dmg on a Mac; dist:win / dist:linux on those 
 Headless smoke test (used in CI on Linux): `BREAKBUDDY_SELFTEST=/tmp/bbtest xvfb-run -a npx electron --no-sandbox --disable-gpu .`
 It opens the tray, a pop-up and the settings window, edits a setting and switches the setup through the UI, then for each
 setup switches from the tray, shows its cycle reminder in the real pop-up and undoes it from the tray, clicks every
-Settings tab, sets a water goal and counts glasses from the water pop-up and the tray, runs a full-screen break in cover mode (left with the real emergency hold) and in lock mode (can't be
+Settings tab, sets a water goal and counts glasses from the water pop-up and the tray, fakes a call (reminders wait, the
+pop-up is put away, the catch-up comes after) and asks the real microphone/camera check once, runs a full-screen break in cover mode (left with the real emergency hold) and in lock mode (can't be
 closed, unlocks when its timer ends), and feeds a made-up release list to the update check (it never goes online). It writes `report.json`
 and screenshots into that folder, then exits 0/1 (fails itself after 90 s). It keeps its settings in `<folder>/userdata`,
 never the real install's, with working hours and meal reminders off so it passes at any time of day. Only screenshot visible windows:
@@ -53,6 +54,16 @@ on Linux `capturePage()` of a hidden window never settles.
   (Monday to Sunday) and month reports, today included live (`history:report` IPC); the chart is plain SVG built in
   settings.js (series colours `--sit` / `--stand` / `--other` in settings.css, checked for colour blindness). Tested in
   `test/history.test.js`.
+- `src/calls.js`: call and meeting detection, pure: parses what the system reports about microphone and camera use
+  (`parseWindowsConsent` for `reg query ...\ConsentStore\microphone|webcam /s`, `parsePactl`, `parseMacHelper`) and
+  `CallDetector` (a call starts after 30 s of mic or camera use, ends after 60 s of neither; `ignore()` for "Not in a
+  call"). `src/callProbe.js` runs the commands; on macOS it runs `native/mac/mic-in-use.c`, built as a universal binary
+  by `scripts/build-helpers.js` (`prestart` and electron-builder's `beforePack`) and shipped via `mac.extraResources`.
+  Checked on a real Mac with a meeting in a browser: muted mic still reads as in use, camera on/off seen. Scheduler:
+  `setCall()` / `cancelCall()`; in a call no reminder shows and idle isn't time away (mode `call`); the first reminder
+  after it starts "You were in a call for ..."; a meal time inside the call shows when it ends; `stats.callMin` / `calls`.
+  main.js: probe every tick, a call start clears the pop-up and any full-screen break, tray "I'm in a meeting"
+  (manual, timed) / "Meeting over" / "Not in a call". Tested in `test/calls.test.js`.
 - `src/main.js`: Electron main process: tray + menu (rebuilt every 15 s tick), pop-up window queue, system notifications,
   idle via `powerMonitor.getSystemIdleTime()` plus lock-screen events, IPC handlers, first-run opens settings, self-test.
 - `src/popupQueue.js`: pure pop-up queue rules: a newer reminder replaces an older one of the same kind
@@ -85,7 +96,8 @@ on Linux `capturePage()` of a hidden window never settles.
 - Keep scheduler logic pure and covered by tests; Electron code stays thin.
 - Renderer code never uses innerHTML with data; use textContent. Keep the CSP meta tags. Every renderer stylesheet keeps
   `[hidden] { display: none !important; }`: without it a `display` rule wins over `hidden` (the pop-up showed a stale timer bar).
-- No telemetry: everything stays on the user's machine. This is a selling point. The one network request is the update
+- No telemetry: everything stays on the user's machine. This is a selling point. Call detection only asks whether a
+  microphone or camera is in use: never open either device, and never ask for the microphone, camera or screen permission. The one network request is the update
   check (GitHub's public release list, no user data, can be switched off); don't add others without asking.
 - Settings schema changes: add the default in `DEFAULTS`, handle it in `normalize()`, add a control in
   `settings.html`/`settings.js` (bind with `data-path="section.key"`), add a test.
@@ -95,7 +107,7 @@ on Linux `capturePage()` of a hidden window never settles.
 
 Pre-1.0: versions stay 0.x (GitHub pre-releases) until the owner decides it's ready for a public 1.0.
 
-Done: everything above; 86 unit tests passing; smoke test passing on Linux.
+Done: everything above; 98 unit tests passing; smoke test passing on Linux.
 **macOS:** runs from source and packaged (Apple silicon, Dec 2026; the self-test passes in both). Not yet checked on a Mac:
 opening a downloaded copy past Gatekeeper, the notifications permission, start at sign-in.
 Mac builds are signed ad hoc (`mac.identity: "-"`), not with an Apple certificate. Don't remove it without a real one:

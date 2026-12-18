@@ -15,6 +15,10 @@ Runs quietly in the system tray (menu bar on macOS) on **Windows, macOS and Linu
 - **Meal breaks** at the times you choose
 - **Water reminders**: every hour until you reach your daily goal (8 glasses by default). Click *Drank a glass* on the
   reminder, or *I drank a glass of water* in the tray menu, to count one
+- **Calls and meetings**: while an app is using your microphone or camera (Zoom, Teams, Slack, Discord, a meeting in
+  the browser, ...), reminders wait, and one catch-up reminder comes when the call ends. BreakBuddy only asks the system
+  whether the microphone or camera is in use; it never hears or sees anything. Listening in with both off? Use
+  *I'm in a meeting* in the tray menu. Call time shows in your history
 - **End-of-day nudge** after a set number of active hours
 - **Working hours and days**, including shifts that run past midnight (e.g. 15:00 to 00:30)
 - **Knows when you step away**: no keyboard/mouse activity, a locked screen or sleep counts as a break and the timers restart
@@ -31,12 +35,13 @@ Runs quietly in the system tray (menu bar on macOS) on **Windows, macOS and Linu
 - **Weekly and monthly reports** (Settings → History): active time per day, sitting vs standing, water, and how many
   breaks you did, snoozed or let pass
 - **Update check**: once a day BreakBuddy looks for a newer release on GitHub and tells you; you choose when to download it
-- Everything stays on your computer: no account, no tracking, no telemetry. The only network request is that update
+- Everything stays on your computer: no account, no tracking, no telemetry. Call detection only checks whether the
+  microphone or camera is in use, on your computer; nothing is recorded or sent. The only network request is that update
   check, which asks GitHub for the list of releases, sends nothing about you, and can be turned off (Settings → General)
 
 All of it is configurable in the **Settings** window (tray icon → Settings…), in six tabs:
 **Setup** (your desk and movement cycle), **Schedule** (working hours, stepping away, end of day),
-**Breaks** (eyes, long breaks, meals, water), **Reminders** (pop-up, notification or full screen, chime), **History** (week and
+**Breaks** (eyes, long breaks, meals, water), **Reminders** (pop-up, notification or full screen, chime, calls and meetings), **History** (week and
 month reports) and **General** (start at sign-in, updates, how long to keep history).
 
 ## Install
@@ -57,6 +62,7 @@ Click (Windows/Linux) or open (macOS) the tray icon to see what's coming next an
 
 - **I just took a break**: restart all timers
 - **I drank a glass of water**: count a glass toward today's goal
+- **I'm in a meeting** (30 min / 1 h / 2 h): hold reminders when BreakBuddy can't tell; **Not in a call** for a false alarm
 - **Pause / Resume reminders**
 - **Working at**: switch your setup
 - **Settings…**

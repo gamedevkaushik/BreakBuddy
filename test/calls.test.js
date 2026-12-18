@@ -1,0 +1,218 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const { parseWindowsConsent, parsePactl, parseMacHelper, videoDeviceOpen, combine, windowsAppName, CallDetector } = require('../src/calls');
+const { Scheduler } = require('../src/scheduler');
+const { normalize } = require('../src/settings');
+const { addDay, report } = require('../src/history');
+
+// Wed 2026-12-02 09:00 local
+const START = new Date(2026, 11, 2, 9, 0, 0);
+const at = (min) => new Date(START.getTime() + min * 60000);
+
+// ---- what the systems report
+
+const WIN = `
+HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone
+    Value    REG_SZ    Allow
+
+HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone\\MSTeams_8wekyb3d8bbwe
+    Value    REG_SZ    Allow
+    LastUsedTimeStart    REG_QWORD    0x1db5e3a2b7c1234
+    LastUsedTimeStop    REG_QWORD    0x0
+
+HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone\\NonPackaged
+    Value    REG_SZ    Allow
+
+HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone\\NonPackaged\\C:#Program Files#Zoom#bin#Zoom.exe
+    LastUsedTimeStart    REG_QWORD    0x1db5e3a2b7c1234
+    LastUsedTimeStop    REG_QWORD    0x1db5e3a2b7c9999
+
+HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\CapabilityAccessManager\\ConsentStore\\microphone\\NonPackaged\\C:#Users#me#AppData#Local#Discord#app-1.0#Discord.exe
+    LastUsedTimeStart    REG_QWORD    0x1db5e3a2b7c5555
+    LastUsedTimeStop    REG_QWORD    0x0
+`;
+
+test('Windows: apps with no stop time are using the device now', () => {
+  assert.deepEqual(parseWindowsConsent(WIN), { inUse: true, apps: ['MSTeams', 'Discord'] });
+  assert.deepEqual(parseWindowsConsent(WIN.replace(/0x0\n/g, '0x1db5e3a2b7c7777\n')), { inUse: false, apps: [] });
+  assert.deepEqual(parseWindowsConsent(''), { inUse: false, apps: [] });
+  // Never used: no start time. The camera app and BreakBuddy itself aren't calls.
+  const other = `HKEY_CURRENT_USER\\x\\webcam\\Microsoft.WindowsCamera_8wekyb3d8bbwe\r\n    LastUsedTimeStart    REG_QWORD    0x1\r\n    LastUsedTimeStop    REG_QWORD    0x0\r\n`;
+  assert.deepEqual(parseWindowsConsent(other), { inUse: false, apps: [] });
+  assert.equal(windowsAppName('HKEY\\x\\NonPackaged\\C:#Program Files#Slack#slack.exe'), 'slack');
+});
+
+const PACTL = `Source Output #41
+	Driver: protocol-native.c
+	Owner Module: 10
+	Properties:
+		media.name = "Peak detect"
+		application.name = "PulseAudio Volume Control"
+		application.process.binary = "pavucontrol"
+Source Output #57
+	Driver: protocol-native.c
+	Properties:
+		media.name = "WebRTC VoiceEngine"
+		application.name = "Firefox"
+		application.process.binary = "firefox"
+`;
+
+test('Linux: recording streams, without level meters', () => {
+  assert.deepEqual(parsePactl(PACTL), { inUse: true, apps: ['Firefox'] });
+  assert.deepEqual(parsePactl(PACTL.split('Source Output #57')[0]), { inUse: false, apps: [] });
+  assert.deepEqual(parsePactl(''), { inUse: false, apps: [] });
+  assert.equal(videoDeviceOpen(['/dev/null', 'socket:[123]', '/dev/video0']), true);
+  assert.equal(videoDeviceOpen(['/dev/null', '/dev/video-loopback-config']), false);
+});
+
+test('macOS helper output, and microphone and camera combined', () => {
+  assert.deepEqual(parseMacHelper('mic=0 camera=1\n'), { inUse: true, mic: false, camera: true, apps: [] });
+  assert.deepEqual(parseMacHelper('mic=0 camera=0'), { inUse: false, mic: false, camera: false, apps: [] });
+  assert.equal(parseMacHelper('error'), null);
+  assert.equal(parseMacHelper(''), null);
+  assert.deepEqual(combine({ inUse: false, apps: [] }, { inUse: true, apps: ['Teams'] }), { inUse: true, mic: false, camera: true, apps: ['Teams'] });
+  assert.deepEqual(combine(null, { inUse: false, apps: [] }), { inUse: false, mic: false, camera: false, apps: [] });
+  assert.equal(combine(null, null), null);
+});
+
+// ---- when a call starts and ends
+
+const on = (apps = []) => ({ inUse: true, apps });
+const off = { inUse: false, apps: [] };
+const sec = (s) => new Date(START.getTime() + s * 1000);
+
+test('a call starts after 30 s of use, counted from the start, and ends after 60 s without', () => {
+  const d = new CallDetector();
+  assert.equal(d.update(on(), sec(0)).call, null);
+  assert.equal(d.update(on(), sec(15)).call, null);
+  const r = d.update(on(['Zoom']), sec(30));
+  assert.deepEqual(r.started, { since: sec(0), app: 'Zoom' });
+  // A brief release (one sample off) doesn't end or split it.
+  assert.ok(d.update(off, sec(45)).call);
+  assert.ok(d.update(on(), sec(60)).call);
+  assert.equal(d.update(off, sec(75)).ended, null);
+  assert.equal(d.update(off, sec(105)).ended, null);
+  const end = d.update(off, sec(120));
+  assert.deepEqual(end.ended, { since: sec(0), app: 'Zoom', until: sec(60) });
+  assert.equal(end.call, null);
+});
+
+test('short dictation is not a call; unknown samples change nothing', () => {
+  const d = new CallDetector();
+  d.update(on(), sec(0));
+  d.update(on(), sec(15));
+  assert.equal(d.update(off, sec(30)).call, null);
+  assert.equal(d.update(null, sec(45)).call, null);
+  d.update(on(), sec(60));
+  assert.ok(d.update(on(), sec(90)).started);
+  assert.ok(d.update(null, sec(300)).call, 'a call goes on while detection cannot tell');
+});
+
+test('"Not in a call" ignores the microphone until it goes off', () => {
+  const d = new CallDetector();
+  d.update(on(), sec(0));
+  d.update(on(), sec(30));
+  assert.ok(d.ignore());
+  assert.equal(d.update(on(), sec(300)).call, null);
+  d.update(off, sec(315));
+  d.update(on(), sec(330));
+  assert.ok(d.update(on(), sec(360)).started);
+});
+
+// ---- what the reminders do
+
+function cfg(over = {}) {
+  return normalize({ workHours: { enabled: false }, water: { enabled: false }, longBreak: { enabled: false }, workdayNudge: { enabled: false }, meals: [], ...over });
+}
+
+/** Tick every 30 s; `callFrom`-`callTo` is a call (min). */
+function run(s, fromMin, toMin, { callFrom = Infinity, callTo = -Infinity, idle = () => 0 } = {}) {
+  const events = [];
+  for (let m = fromMin; m <= toMin; m += 0.5) {
+    s.setCall(m >= callFrom && m < callTo ? { since: at(callFrom), app: 'Zoom' } : null, at(m));
+    const r = s.tick(at(m), idle(m));
+    for (const e of r.reminders) events.push({ ...e, m, mode: r.mode });
+    if (m === Math.floor(callFrom) + 1 && m < callTo) assert.equal(r.mode, 'call');
+  }
+  return events;
+}
+
+test('reminders wait during a call; one catch-up after it says how long it was', () => {
+  // Sit-stand with eyes: stand would be at 20, eyes at 20 too. Call from 10 to 50.
+  const s = new Scheduler(cfg(), START);
+  const ev = run(s, 0, 60, { callFrom: 10, callTo: 50, idle: (m) => (m > 10 && m < 50 ? 1800 : 0) });
+  assert.deepEqual(ev.map((e) => `${e.m}:${e.kind}`), ['50:stand', '58:move']);
+  assert.equal(ev[0].lines[0], 'You were in a call for 40m.');
+  assert.ok(!ev[1].lines[0].startsWith('You were in a call'), 'only the first reminder after the call says so');
+  assert.ok(ev[0].lines.some((l) => /You've been sitting for 50m/.test(l)), JSON.stringify(ev[0].lines));
+  assert.ok(ev[0].lines.some((l) => /Eyes too/.test(l)), 'the eye break is folded in, not a second pop-up');
+  // Not typing in the call wasn't time away: the timers kept going, and it counts as active, sitting time.
+  assert.equal(s.state.stats.away, 0);
+  assert.equal(s.state.stats.calls, 1);
+  assert.ok(Math.abs(s.state.stats.callMin - 40) <= 1, s.state.stats.callMin);
+  assert.ok(Math.abs(s.state.stats.activeMin - 60) <= 1, s.state.stats.activeMin);
+  assert.equal(s.dayRecord().calls, 1);
+});
+
+test('a short call with nothing due leaves no catch-up line behind', () => {
+  const s = new Scheduler(cfg(), START);
+  run(s, 0, 15, { callFrom: 2, callTo: 8 });
+  assert.equal(s.state.stats.calls, 1);
+  assert.equal(s.state.lastCall, null, 'forgotten 5 minutes after the call');
+  const ev = run(s, 15.5, 21);
+  assert.deepEqual(ev.map((e) => e.kind), ['stand']);
+  assert.ok(!ev[0].lines[0].startsWith('You were in a call'));
+});
+
+test('a meal time that falls in a call shows when the call ends', () => {
+  const s = new Scheduler(cfg({ sitStand: { enabled: false }, eyes: { enabled: false }, meals: [{ time: '09:30', label: 'Lunch' }] }), START);
+  const ev = run(s, 0, 90, { callFrom: 20, callTo: 80 });
+  assert.deepEqual(ev.map((e) => `${e.m}:${e.kind}`), ['80:meal']);
+  assert.equal(ev[0].lines[0], 'You were in a call for 1h 00m.');
+  // An hour later it's too late.
+  const s2 = new Scheduler(cfg({ sitStand: { enabled: false }, eyes: { enabled: false }, meals: [{ time: '09:30', label: 'Lunch' }] }), START);
+  assert.deepEqual(run(s2, 0, 140, { callFrom: 20, callTo: 80 }).map((e) => e.m), [80]);
+  const s3 = new Scheduler(cfg({ sitStand: { enabled: false }, eyes: { enabled: false }, meals: [{ time: '09:30', label: 'Lunch' }] }), START);
+  assert.deepEqual(run(s3, 0, 140, { callFrom: 20, callTo: 50 }).map((e) => e.m), [50]);
+});
+
+test('a false alarm cancelled from the tray never happened', () => {
+  const s = new Scheduler(cfg(), START);
+  run(s, 0, 5);
+  s.setCall({ since: at(5) }, at(5));
+  run(s, 5, 12, { callFrom: 5, callTo: 13 });
+  assert.ok(s.inCall());
+  assert.ok(s.cancelCall());
+  assert.equal(s.inCall(), false);
+  assert.equal(s.state.stats.calls, 0);
+  assert.equal(s.state.stats.callMin, 0);
+  assert.equal(s.state.lastCall, null);
+  assert.deepEqual(run(s, 12.5, 21).map((e) => e.kind), ['stand']);
+});
+
+test('tray status in a call, and a call is never carried across a restart', () => {
+  const s = new Scheduler(cfg(), START);
+  s.setCall({ since: at(0), app: 'Teams' }, at(0));
+  s.tick(at(1), 0);
+  assert.deepEqual(s.status(at(1), 'call'), ['In a call since 09:00 (Teams): reminders wait']);
+  const back = Scheduler.restore(cfg(), JSON.parse(JSON.stringify(s.snapshot(at(2)))), at(3));
+  assert.equal(back.inCall(), false);
+  assert.ok(back.state.stats.callMin > 0, 'the call time so far is kept');
+});
+
+test('calls setting, and call time in the history and reports', () => {
+  assert.deepEqual(normalize(null).calls, { enabled: true });
+  assert.deepEqual(normalize({ calls: { enabled: 'yes' } }).calls, { enabled: true });
+  assert.deepEqual(normalize({ calls: { enabled: false } }).calls, { enabled: false });
+  let days = addDay([], { date: '2026-12-01', activeMin: 300, callMin: 90, calls: 3 });
+  days = addDay(days, { date: '2026-12-01', activeMin: 60, callMin: 30, calls: 1 });
+  days = addDay(days, { date: '2026-12-02', activeMin: 20, callMin: 45, calls: 1 }); // never more than active in a row
+  const r = report(days, 'week', 0, new Date(2026, 11, 2, 18));
+  assert.deepEqual([r.totals.callMin, r.totals.calls], [165, 5]);
+  assert.deepEqual(r.rows.filter((d) => d.calls).map((d) => [d.date, d.callMin, d.calls]), [
+    ['2026-12-01', 120, 4],
+    ['2026-12-02', 20, 1],
+  ]);
+});

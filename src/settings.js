@@ -21,6 +21,8 @@ const DEFAULTS = Object.freeze({
   meals: [{ time: '13:00', label: 'Lunch' }],
   // Water: a reminder every everyMin until the day's goal (glasses) is reached.
   water: { enabled: true, everyMin: 60, goal: 8 },
+  // Calls and meetings: reminders wait while an app is using the microphone (nothing is recorded).
+  calls: { enabled: true },
   idle: { resetMin: 5, longBreakMin: 10 },
   workdayNudge: { enabled: true, hours: 9 },
   reminders: { style: 'popup', sound: true },
@@ -143,6 +145,7 @@ function normalize(input) {
       everyMin: num(g('water').everyMin, d.water.everyMin, 15, 240),
       goal: num(g('water').goal, d.water.goal, 1, 20),
     },
+    calls: { enabled: bool(g('calls').enabled, d.calls.enabled) },
     idle: {
       resetMin: num(g('idle').resetMin, d.idle.resetMin, 1, 60),
       longBreakMin: num(g('idle').longBreakMin, d.idle.longBreakMin, 1, 120),
