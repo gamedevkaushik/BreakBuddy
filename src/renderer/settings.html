@@ -205,6 +205,7 @@
           <button type="button" class="ghost" data-test="long">Long break</button>
           <button type="button" class="ghost" data-test="meal">Meal</button>
           <button type="button" class="ghost" data-test="water">Water</button>
+          <button type="button" class="ghost" data-test="call">In a call</button>
         </div>
       </section>
 
@@ -216,7 +217,12 @@
         <p class="hint">While an app is using your microphone or camera (Zoom, Teams, Slack, Discord, a meeting in the browser, ...),
           reminders wait, and you get one catch-up reminder when the call ends. BreakBuddy only asks whether the microphone or
           camera is in use: it never hears or sees anything. Listening in with both off? Use <b>I'm in a meeting</b> in the tray
-          menu. Call time shows in History.</p>
+          menu. Call time shows in History, apart from sitting and standing.</p>
+        <div class="dep" data-dep="calls.enabled">
+          <p class="hint">Show during calls, in a tiny pop-up without sound. Everything else waits until the call ends.</p>
+          <label class="inline" id="askPosture"><input type="checkbox" data-path="calls.askPosture" /> Sit or stand</label>
+          <label class="inline" id="callWater"><input type="checkbox" data-path="calls.water" /> Water</label>
+        </div>
         <div id="ignoredApps" class="meals" hidden>
           <p class="hint">Never counted as a call (added with <b>Never count … as a call</b> in the tray menu):</p>
           <div id="ignoredList" class="meals"></div>
@@ -274,7 +280,9 @@
         <div class="legend" id="legend">
           <span><i class="sw sit"></i>Sitting</span>
           <span><i class="sw stand"></i>Standing</span>
+          <span><i class="sw call"></i>Calls</span>
           <span><i class="sw other"></i>Other active time</span>
+          <span><i class="sw brk"></i>Breaks</span>
         </div>
         <div class="chart" id="chart"></div>
         <div class="tip" id="chartTip" role="status" hidden></div>

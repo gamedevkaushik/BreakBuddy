@@ -243,9 +243,9 @@ test('tray status in a call, and a call is never carried across a restart', () =
 });
 
 test('calls setting, and call time in the history and reports', () => {
-  assert.deepEqual(normalize(null).calls, { enabled: true, ignoreApps: [] });
-  assert.deepEqual(normalize({ calls: { enabled: 'yes' } }).calls, { enabled: true, ignoreApps: [] });
-  assert.deepEqual(normalize({ calls: { enabled: false } }).calls, { enabled: false, ignoreApps: [] });
+  assert.deepEqual(normalize(null).calls, { enabled: true, askPosture: true, water: true, ignoreApps: [] });
+  assert.deepEqual(normalize({ calls: { enabled: 'yes' } }).calls, { enabled: true, askPosture: true, water: true, ignoreApps: [] });
+  assert.deepEqual(normalize({ calls: { enabled: false } }).calls, { enabled: false, askPosture: true, water: true, ignoreApps: [] });
   let days = addDay([], { date: '2026-12-01', activeMin: 300, callMin: 90, calls: 3 });
   days = addDay(days, { date: '2026-12-01', activeMin: 60, callMin: 30, calls: 1 });
   days = addDay(days, { date: '2026-12-02', activeMin: 20, callMin: 45, calls: 1 }); // never more than active in a row

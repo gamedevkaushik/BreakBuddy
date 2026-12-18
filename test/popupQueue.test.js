@@ -34,3 +34,12 @@ test('ignored reminders never pile up', () => {
   }
   assert.equal(queue.length, 2);
 });
+
+test('a "Try one" sample shows in front of a real reminder, which comes back after it', () => {
+  const real = r('long');
+  const sample = { kind: 'long', test: true };
+  assert.deepEqual(enqueue([r('eyes')], real, sample), { queue: [real, r('eyes')], replaceCurrent: true });
+  // A real one takes the place of a sample, and another sample never drops a real one that is waiting.
+  assert.deepEqual(enqueue([], sample, real), { queue: [], replaceCurrent: true });
+  assert.deepEqual(enqueue([real], sample, { kind: 'stand', test: true }), { queue: [real], replaceCurrent: true });
+});

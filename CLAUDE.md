@@ -18,7 +18,9 @@ Headless smoke test (used in CI on Linux): `BREAKBUDDY_SELFTEST=/tmp/bbtest xvfb
 It opens the tray, a pop-up and the settings window, edits a setting and switches the setup through the UI, then for each
 setup switches from the tray, shows its cycle reminder in the real pop-up and undoes it from the tray, clicks every
 Settings tab, sets a water goal and counts glasses from the water pop-up and the tray, fakes a call (reminders wait, the
-pop-up is put away, the catch-up comes after) and asks the real microphone/camera check once, runs a full-screen break in cover mode (left with the real emergency hold) and in lock mode (can't be
+pop-up is put away, the tiny sit or stand and water pop-ups are answered, an update notice waits, the catch-up comes after; a call during a break asks which it is) and asks the real microphone/camera check once, answers a 15-minute break
+after 25 (made-up clock; it must count as 25 min of break and no sitting), brings up every kind of reminder with all the others due behind it (only its Done click
+may start anything), runs a full-screen break in cover mode (left with the real emergency hold) and in lock mode (can't be
 closed, unlocks when its timer ends), and feeds a made-up release list to the update check (it never goes online). It writes `report.json`
 and screenshots into that folder, then exits 0/1 (fails itself after 90 s). It keeps its settings in `<folder>/userdata`,
 never the real install's, with working hours and meal reminders off so it passes at any time of day. Only screenshot visible windows:
@@ -37,6 +39,18 @@ on Linux `capturePage()` of a hidden window never settles.
   hours incl. overnight shifts (a shift belongs to the day it started), idle/sleep gaps reset timers, pause / pause for
   session / snooze. A new day (meals, nudge, totals) starts after off-hours, or at midnight when there are none.
   Changing settings restarts only the timers whose own settings changed.
+  Waiting for an answer: main.js sets `scheduler.asksOnScreen(kind)` (true when the reminder has buttons: pop-up or full
+  screen). Then stand / move / rest / long / meal reminders change nothing when they come due: `ask()` puts them in
+  `state.asked`, and the posture before them goes on until `recordResponse()` -> `answer()`. One at a time: meanwhile no other reminder comes
+  up (they come after the answer; a meal time that passes is kept in `mealsHeld`), and coming back from time away
+  (`cameBack()`) leaves the reminder and the posture in place, without counting the time away. "Time to stand" unanswered is
+  still sitting. A break starts when it goes on screen (`shown()`, from `present()`) and lasts until it's answered, past
+  its timer, through idle and sleep: mode `break`, no other reminders, time in `stats.breakMin` (not `activeMin`; at most
+  `BREAK_MAX_MIN`, 3 h, per break). Snooze / keep going take the break back (`takeBack()`). A pop-up that goes away without
+  an answer must never leave it waiting: `unask()` (call, pause, main.js `tick()`), and `keepInStep()` in main.js closes a
+  pop-up the scheduler no longer waits for. Notifications alone can't be answered, so there the timers switch by
+  themselves (also the default in tests). Tested in `test/answers.test.js`, and in `test/oneAtATime.test.js` for every
+  reminder against every other in every setup plus random days: keep that one green whatever you change here.
   Posture: `phase`/`phaseStart`/`phaseDue` hold what the user is doing and when the next cycle reminder is due.
   `keepGoing()` / `continueFrom()` extend the current posture (capped by `maxSitMin`/`maxStandMin`);
   `setPosture()` corrects it: if the user ignored the last automatic switch (`autoFrom`), it is undone and the
@@ -52,7 +66,7 @@ on Linux `capturePage()` of a hidden window never settles.
   buttons ('auto' = closed by itself). "Try one" samples (`test: true`) are never recorded. `stats.shown[kind]` counts what
   went on screen (never undone; snoozed returns not counted again). `period()` / `report()` build the History tab's week
   (Monday to Sunday) and month reports, today included live (`history:report` IPC); the chart is plain SVG built in
-  settings.js (series colours `--sit` / `--stand` / `--other` in settings.css, checked for colour blindness). Tested in
+  settings.js (sitting, standing, calls, other, with breaks on top; series colours `--sit` / `--stand` / `--call` / `--brk` / `--other` in settings.css, every pair checked for colour blindness in both themes). Tested in
   `test/history.test.js`.
 - `src/calls.js`: call and meeting detection, pure: parses what the system reports about microphone and camera use
   (`parseWindowsConsent` for `reg query ...\ConsentStore\microphone|webcam /s`, `parsePactl`, `parseMacHelper`) and
@@ -62,9 +76,17 @@ on Linux `capturePage()` of a hidden window never settles.
   `src/callProbe.js` runs the commands; on macOS it runs `native/mac/mic-in-use.c`, built as a universal binary
   by `scripts/build-helpers.js` (`prestart` and electron-builder's `beforePack`) and shipped via `mac.extraResources`.
   Checked on a real Mac with a meeting in a browser: muted mic still reads as in use, camera on/off seen. Scheduler:
-  `setCall()` / `cancelCall()`; in a call no reminder shows and idle isn't time away (mode `call`), for at most
+  `setCall()` / `cancelCall()`; in a call reminders wait and idle isn't time away (mode `call`), for at most
   `CALL_MAX_MIN` (3 h: an app that keeps the microphone on mustn't stop reminders for good); the first reminder
   after it starts "You were in a call for ..."; a meal time inside the call shows when it ends; `stats.callMin` / `calls`.
+  Call time is its own: `callSitMin` + `callStandMin` + `callOtherMin` = `callMin`, never also in `sitMin` / `standMin`
+  (0.4.0 days have only `callMin`, inside sit / stand; `report()` gives the calls' own share as `callOwnMin`). `cancelCall()` moves it back.
+  Sit-stand desks only (`asksInCall()`, `calls.askPosture`): `callReminder()` asks with `mini: true` reminders (kinds `stand`, `sit`,
+  `posture`, two `choices`; popup IPC `popup:posture` -> `setPosture()`): sit and stand alternate, no move breaks, no sound, never
+  full screen or a notification. `posture` ("Sitting or standing?") comes when a call cuts a break short: until it's answered
+  the posture is unknown (`postureUnknown()`), counted as neither, also after the call. Tested in `test/callPosture.test.js`.
+  Water is the only other reminder in a call (`waterInCall()`, `calls.water`, every setup; `waterCard()` words it, `mini` in a call,
+  closes by itself after a minute). The owner wants only these two in calls: everything else waits, the update notice too (`notifyUpdate()`).
   main.js: probe every tick, a call start clears the pop-up and any full-screen break, tray "I'm in a meeting"
   (manual, timed) / "Meeting over" / "Not in a call" / "Never count X as a call". Tested in `test/calls.test.js`;
   CI also runs the real check (`scripts/check-call-probe.js`) on each system against stand-ins: a PulseAudio null
@@ -73,7 +95,7 @@ on Linux `capturePage()` of a hidden window never settles.
 - `src/main.js`: Electron main process: tray + menu (rebuilt every 15 s tick), pop-up window queue, system notifications,
   idle via `powerMonitor.getSystemIdleTime()` plus lock-screen events, IPC handlers, first-run opens settings, self-test.
 - `src/popupQueue.js`: pure pop-up queue rules: a newer reminder replaces an older one of the same kind
-  (stand/move share a slot), so ignored pop-ups never pile up. Tested in `test/popupQueue.test.js`.
+  (stand/move share a slot), so ignored pop-ups never pile up. A "Try one" sample shows in front of a real one, which comes back after it. Tested in `test/popupQueue.test.js`.
 - `src/presentation.js`: how a reminder is shown, pure: `presentation(reminder, settings)` -> pop-up / notification, or
   full screen (`settings.fullScreen`: opt-in per kind group cycle/eyes/long/meal, mode `cover` or `lock`, `showDone` /
   `showSnooze`). Lock only applies to reminders with a timer; Done always shows once there is nothing to wait for; the
@@ -109,11 +131,11 @@ on Linux `capturePage()` of a hidden window never settles.
   `settings.html`/`settings.js` (bind with `data-path="section.key"`), add a test.
 - `appId` is `io.github.breakbuddy` (also used as the Windows AppUserModelID in main.js; keep them in sync).
 
-## Status (v0.4.0, Dec 2026)
+## Status (v0.4.1, Dec 2026)
 
 Pre-1.0: versions stay 0.x (GitHub pre-releases) until the owner decides it's ready for a public 1.0.
 
-Done: everything above; 100 unit tests passing; smoke test passing on Linux.
+Done: everything above; 208 unit tests passing; smoke test passing on Linux.
 **macOS:** runs from source and packaged (Apple silicon, Dec 2026; the self-test passes in both). Not yet checked on a Mac:
 opening a downloaded copy past Gatekeeper, the notifications permission, start at sign-in.
 Mac builds are signed ad hoc (`mac.identity: "-"`), not with an Apple certificate. Don't remove it without a real one:

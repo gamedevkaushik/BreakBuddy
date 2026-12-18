@@ -43,6 +43,8 @@ const LABEL = {
 };
 
 function presentation(reminder, settings) {
+  // The tiny pop-ups in a call: never full screen, no system notification.
+  if (reminder.mini) return { fullScreen: false, popup: true, notify: false, countdownSec: 0 };
   const fs = settings.fullScreen;
   const style = settings.reminders.style;
   const group = GROUP[reminder.kind];

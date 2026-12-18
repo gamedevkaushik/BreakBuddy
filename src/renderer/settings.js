@@ -79,6 +79,9 @@ function renderHints() {
   for (const el of $$('[data-setup]')) el.hidden = el.dataset.setup !== settings.setup;
   // "Try one": only the sit-stand desk has a stand reminder; a standing desk rests instead of moving.
   $('[data-test="stand"]').hidden = settings.setup !== 'sitStand';
+  const callPopups = (settings.setup === 'sitStand' && settings.calls.askPosture) || settings.calls.water;
+  $('[data-test="call"]').hidden = !settings.calls.enabled || !callPopups;
+  $('#askPosture').hidden = settings.setup !== 'sitStand';
   $('[data-test="move"]').textContent = settings.setup === 'standOnly' ? 'Rest' : 'Move';
 
   const fs = settings.fullScreen;
@@ -259,7 +262,7 @@ function renderTiles(r) {
     tile('Active time', hm(t.activeMin), t.daysActive ? `${hm(t.avgActiveMin)} a day on average, ${days}` : 'No activity yet'),
     tile('Sitting', postures ? hm(t.sitMin) : '–', postures ? `${pct(t.sitMin, postures)} of sitting and standing` : ''),
     tile('Standing', postures ? hm(t.standMin) : '–', postures ? `${pct(t.standMin, postures)} of sitting and standing` : ''),
-    tile('Breaks done', t.breaksShown ? `${t.breaksDone} of ${t.breaksShown}` : '–', 'movement, long and meal breaks'),
+    tile('Breaks', t.breakMin >= 1 || t.breaksShown ? hm(t.breakMin) : '–', t.breaksShown ? `${t.breaksDone} of ${t.breaksShown} done` : 'movement, long and meal breaks'),
   );
   // Water: shown while reminders are on, or when the period has glasses from before they were switched off.
   if (settings.water.enabled || t.glasses) {
@@ -267,11 +270,16 @@ function renderTiles(r) {
     $('#tiles').append(tile('Water', t.glasses ? String(t.glasses) : '–', t.glasses ? `${per} a day on average` : 'glasses'));
   }
   if (t.calls || t.callMin >= 1) {
-    $('#tiles').append(tile('Calls and meetings', hm(t.callMin), `${t.calls} ${t.calls === 1 ? 'call' : 'calls'}, ${pct(t.callMin, t.activeMin)} of active time`));
+    $('#tiles').append(tile('Calls and meetings', hm(t.callMin), `${t.calls} ${t.calls === 1 ? 'call' : 'calls'}${callPosture(t)}`));
   }
 }
 
-/** Column per day: sitting, standing and other active time stacked from the baseline. */
+/** ", 40m sitting, 20m standing": how the calls were spent. Days from before 0.4.1 don't know. */
+function callPosture(t) {
+  return [[t.callSitMin, 'sitting'], [t.callStandMin, 'standing']].filter(([v]) => v >= 1).map(([v, word]) => `, ${hm(v)} ${word}`).join('');
+}
+
+/** Column per day: sitting, standing, calls and other active time stacked from the baseline, breaks on top. */
 function renderChart(r) {
   const box = $('#chart');
   const W = Math.max(320, box.clientWidth || 660);
@@ -279,11 +287,11 @@ function renderChart(r) {
   const m = { l: 34, r: 4, t: 8, b: 22 };
   const pw = W - m.l - m.r;
   const ph = H - m.t - m.b;
-  const maxMin = Math.max(60, ...r.rows.map((d) => d.activeMin));
+  const maxMin = Math.max(60, ...r.rows.map((d) => d.activeMin + d.breakMin));
   const stepH = [1, 2, 3, 4, 6].find((s) => Math.ceil(maxMin / 60 / s) <= 4) || 6;
   const topH = Math.ceil(maxMin / 60 / stepH) * stepH;
   const y = (min) => m.t + ph - (min / (topH * 60)) * ph;
-  const root = svg('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `Active time per day, ${r.label}` });
+  const root = svg('svg', { width: W, height: H, viewBox: `0 0 ${W} ${H}`, role: 'img', 'aria-label': `Active time and breaks per day, ${r.label}` });
   for (let h = 0; h <= topH; h += stepH) {
     root.append(svg('line', { x1: m.l, x2: W - m.r, y1: y(h * 60), y2: y(h * 60), class: h ? 'grid' : 'base' }));
     const lab = svg('text', { x: m.l - 6, y: y(h * 60) + 4, class: 'axis', 'text-anchor': 'end' });
@@ -299,7 +307,9 @@ function renderChart(r) {
     const parts = [
       ['sit', d.sitMin],
       ['stand', d.standMin],
+      ['call', d.callOwnMin],
       ['other', d.otherMin],
+      ['brk', d.breakMin],
     ].filter(([, v]) => v > 0);
     let base = 0;
     parts.forEach(([cls, v], j) => {
@@ -320,7 +330,7 @@ function renderChart(r) {
     if (!d.future) {
       // Hover or focus a day for its numbers; the target is the whole column.
       const hit = svg('rect', { x: m.l + i * band, y: m.t, width: band, height: ph, class: 'hit', tabindex: 0, 'aria-label': dayText(d).join(', ') });
-      const show = () => showTip(d, m.l + i * band + band / 2, y(d.activeMin), W);
+      const show = () => showTip(d, m.l + i * band + band / 2, y(d.activeMin + d.breakMin), W);
       hit.addEventListener('mouseenter', show);
       hit.addEventListener('focus', show);
       hit.addEventListener('mouseleave', hideTip);
@@ -328,7 +338,7 @@ function renderChart(r) {
       root.append(hit);
     }
   });
-  const empty = !r.rows.some((d) => d.activeMin > 0);
+  const empty = !r.rows.some((d) => d.activeMin + d.breakMin > 0);
   box.replaceChildren(root);
   if (empty) box.append(el('div', 'No activity recorded for this period.', 'chart-empty'));
 }
@@ -343,8 +353,9 @@ function dayText(d) {
     `Active ${hm(d.activeMin)}`,
     `Sitting ${hm(d.sitMin)}`,
     `Standing ${hm(d.standMin)}`,
-    `Other ${hm(d.otherMin)}`,
-    ...(d.callMin >= 1 ? [`Calls ${hm(d.callMin)}`] : []),
+    ...(d.callMin >= 1 ? [`Calls ${hm(d.callMin)}${callPosture(d)}`] : []),
+    ...(d.otherMin >= 1 ? [`Other ${hm(d.otherMin)}`] : []),
+    ...(d.breakMin >= 1 ? [`Breaks ${hm(d.breakMin)}`] : []),
     ...(d.glasses ? [`Water ${d.glasses} ${d.glasses === 1 ? 'glass' : 'glasses'}`] : []),
   ];
 }
@@ -367,13 +378,14 @@ function hideTip() {
 
 function renderDayTable(r) {
   const head = el('tr');
-  for (const h of ['Day', 'Active', 'Sitting', 'Standing', 'Calls', 'Water']) head.append(el('th', h));
+  for (const h of ['Day', 'Active', 'Sitting', 'Standing', 'Calls', 'Breaks', 'Water']) head.append(el('th', h));
   const rows = r.rows.filter((d) => !d.future).map((d) => {
     const tr = el('tr');
     tr.append(
       el('td', fmtDay(d.date, { weekday: 'short', month: 'short', day: 'numeric' })),
       ...[d.activeMin, d.sitMin, d.standMin].map((v) => el('td', hm(v), 'n')),
       el('td', d.callMin >= 1 ? hm(d.callMin) : '–', 'n'),
+      el('td', d.breakMin >= 1 ? hm(d.breakMin) : '–', 'n'),
       el('td', d.glasses ? String(d.glasses) : '–', 'n'),
     );
     return tr;
