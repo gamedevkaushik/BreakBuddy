@@ -9,6 +9,8 @@ const { movesFor, tipsFor } = require('./content');
 const { OUTCOMES, KINDS, emptyShown, emptyResponses, dayString } = require('./history');
 
 const MIN = 60 * 1000;
+/** Reminders wait at most this long for one call: an app that keeps the microphone on all day mustn't stop them for good. */
+const CALL_MAX_MIN = 180;
 
 function parseHM(s) {
   const [h, m] = s.split(':').map(Number);
@@ -89,7 +91,8 @@ class Scheduler {
       lastWater: now,
       lastOther: null, // when a reminder other than water last went on screen
       call: null, // { since, app, countedMin }: in a call or meeting, reminders wait
-      lastCall: null, // { start, end, min }: the call that just ended, for the catch-up reminder
+      lastCall: null, // { start, end, min, tooLong }: the call that just ended, for the catch-up reminder
+      callCapped: null, // start time (ms) of the call that reached CALL_MAX_MIN: no longer held for
       lastTick: now,
       pausedUntil: null,
       pausedForSession: false,
@@ -224,6 +227,7 @@ class Scheduler {
       st.lastOther = date(s.lastOther, null);
       st.call = null; // detection starts again after a restart
       st.lastCall = null;
+      st.callCapped = null;
       st.lastTick = date(s.lastTick, now) > now ? now : date(s.lastTick, now);
       st.pausedUntil = date(s.pausedUntil, null);
       st.pausedForSession = s.pausedForSession === true;
@@ -401,15 +405,26 @@ class Scheduler {
   setCall(call, now = new Date(), endedAt = now) {
     const st = this.state;
     if (call) {
-      if (!st.call) st.call = { since: call.since || now, app: call.app || null, countedMin: 0 };
+      const since = call.since || now;
+      if (st.callCapped === since.getTime()) return; // this call already reached the limit
+      if (!st.call) st.call = { since, app: call.app || null, countedMin: 0 };
       else if (call.app && !st.call.app) st.call.app = call.app;
+      if ((now - st.call.since) / MIN >= CALL_MAX_MIN) {
+        // Reminders come back; the next one says why.
+        st.callCapped = st.call.since.getTime();
+        this.endCall(now, true);
+      }
       return;
     }
-    if (!st.call) return;
-    const end = endedAt instanceof Date && endedAt <= now ? endedAt : now;
+    st.callCapped = null;
+    if (st.call) this.endCall(endedAt instanceof Date && endedAt <= now ? endedAt : now, false);
+  }
+
+  endCall(end, tooLong) {
+    const st = this.state;
     if (st.call.countedMin > 0) {
       st.stats.calls += 1;
-      st.lastCall = { start: st.call.since, end, min: Math.max(0, (end - st.call.since) / MIN) };
+      st.lastCall = { start: st.call.since, end, min: Math.max(0, (end - st.call.since) / MIN), tooLong };
     }
     st.call = null;
   }
@@ -438,7 +453,13 @@ class Scheduler {
     const lc = this.state.lastCall;
     if (lc && result.reminders.length) {
       const r = result.reminders[0];
-      result.reminders[0] = { ...r, lines: [`You were in a call for ${fmtMin(lc.min)}.`, ...r.lines] };
+      const intro = lc.tooLong
+        ? [
+            `Reminders waited ${fmtMin(lc.min)} for a call, the most they wait.`,
+            'Not in a call? An app may be keeping your microphone or camera on: see Settings → Reminders.',
+          ]
+        : [`You were in a call for ${fmtMin(lc.min)}.`];
+      result.reminders[0] = { ...r, lines: [...intro, ...r.lines] };
       this.state.lastCall = null;
     } else if (lc && (now - lc.end) / MIN > 5) {
       this.state.lastCall = null;
@@ -869,4 +890,4 @@ class Scheduler {
   }
 }
 
-module.exports = { Scheduler, isWorkingTime, shiftDayKey, fmtMin, parseHM, breakCopy };
+module.exports = { Scheduler, CALL_MAX_MIN, isWorkingTime, shiftDayKey, fmtMin, parseHM, breakCopy };

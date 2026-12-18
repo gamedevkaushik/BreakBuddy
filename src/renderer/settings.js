@@ -39,7 +39,28 @@ function render() {
   }
   renderDays();
   renderMeals();
+  renderIgnoredApps();
   renderHints();
+}
+
+function renderIgnoredApps() {
+  const apps = settings.calls.ignoreApps;
+  $('#ignoredApps').hidden = !apps.length;
+  $('#ignoredList').replaceChildren(
+    ...apps.map((name, i) => {
+      const row = el('div', undefined, 'meal');
+      const rm = el('button', 'Remove', 'ghost remove');
+      rm.type = 'button';
+      rm.setAttribute('aria-label', `Count ${name} as a call again`);
+      rm.addEventListener('click', () => {
+        settings.calls.ignoreApps.splice(i, 1);
+        renderIgnoredApps();
+        queueSave();
+      });
+      row.append(el('span', name), rm);
+      return row;
+    }),
+  );
 }
 
 function renderHints() {
@@ -562,6 +583,7 @@ function wire() {
   renderHistory(await window.bb.historyInfo());
   refreshCalls();
   setInterval(refreshCalls, 15000);
+  window.bb.onCallsChanged(refreshCalls);
   window.bb.onShowTab((t) => showTab(t));
   // The tray's "Working at" switch changes the setup while this window may be open.
   window.bb.onSettingsChanged((next) => {

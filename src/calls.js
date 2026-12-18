@@ -67,12 +67,23 @@ function parseWindowsConsent(output) {
 
 /**
  * `pactl list source-outputs` (PulseAudio, or PipeWire's PulseAudio layer, with LANG=C): one block
- * per app recording from an input. Returns { inUse, apps }.
+ * per app recording from an input. `sourcesShort` (`pactl list sources short`) names the inputs:
+ * recordings of a ".monitor" source capture the computer's own sound (a screen recorder), not a
+ * microphone, so they don't count. Returns { inUse, apps }.
  */
-function parsePactl(output) {
+function parsePactl(output, sourcesShort = '') {
+  const monitors = new Set(
+    String(sourcesShort || '')
+      .split(/\r?\n/)
+      .map((l) => l.split('\t'))
+      .filter((f) => f.length > 1 && /\.monitor$/.test(f[1]))
+      .map((f) => f[0].trim()),
+  );
   const apps = [];
   const blocks = String(output || '').split(/^Source Output #\d+/m).slice(1);
   for (const b of blocks) {
+    const source = /^\s*Source: (\d+)/m.exec(b);
+    if (source && monitors.has(source[1])) continue;
     const name = /application\.name = "([^"]*)"/.exec(b);
     const binary = /application\.process\.binary = "([^"]*)"/.exec(b);
     const label = (name && name[1]) || (binary && binary[1]) || 'Unknown app';
@@ -82,11 +93,12 @@ function parsePactl(output) {
   return { inUse: apps.length > 0, apps };
 }
 
-/** The macOS helper prints "mic=1 camera=0"; it can't tell which app. */
+/** The macOS helper prints "mic=1 camera=0"; it can't tell which app (unnamed). */
 function parseMacHelper(output) {
   const m = /^mic=([01]) camera=([01])$/.exec(String(output || '').trim());
   if (!m) return null;
-  return { inUse: m[1] === '1' || m[2] === '1', mic: m[1] === '1', camera: m[2] === '1', apps: [] };
+  const inUse = m[1] === '1' || m[2] === '1';
+  return { inUse, mic: m[1] === '1', camera: m[2] === '1', apps: [], unnamed: inUse };
 }
 
 /** Linux camera: an open /dev/video* among the targets of the processes' file descriptors (/proc/<pid>/fd). */
@@ -94,11 +106,29 @@ function videoDeviceOpen(fdTargets) {
   return fdTargets.some((t) => /^\/dev\/video\d+$/.test(t));
 }
 
-/** Microphone and camera samples combined: either one in use is a call. null parts are unknown. */
+/**
+ * Microphone and camera samples combined: either one in use is a call. null parts are unknown.
+ * unnamed: a device is in use by an app the system didn't name (so it can't be ignored by name).
+ */
 function combine(mic, camera) {
   if (!mic && !camera) return null;
   const apps = [...new Set([...((mic && mic.apps) || []), ...((camera && camera.apps) || [])])];
-  return { inUse: Boolean((mic && mic.inUse) || (camera && camera.inUse)), mic: Boolean(mic && mic.inUse), camera: Boolean(camera && camera.inUse), apps };
+  const unnamed = [mic, camera].some((d) => d && d.inUse && !(d.apps && d.apps.length));
+  return {
+    inUse: Boolean((mic && mic.inUse) || (camera && camera.inUse)),
+    mic: Boolean(mic && mic.inUse),
+    camera: Boolean(camera && camera.inUse),
+    apps,
+    unnamed,
+  };
+}
+
+/** Leave out the apps the user said never to count as a call ("Never count ... as a call"). */
+function withoutIgnored(sample, ignoreApps) {
+  if (!sample || !ignoreApps || !ignoreApps.length) return sample;
+  const ignored = new Set(ignoreApps.map((a) => a.toLowerCase()));
+  const apps = (sample.apps || []).filter((a) => !ignored.has(a.toLowerCase()));
+  return { ...sample, apps, inUse: apps.length > 0 || Boolean(sample.unnamed) };
 }
 
 /**
@@ -134,11 +164,12 @@ class CallDetector {
     if (sample.inUse) {
       if (!this.onSince) this.onSince = now;
       this.lastOn = now;
-      const app = sample.apps && sample.apps.length ? sample.apps.join(', ') : null;
+      const apps = sample.apps && sample.apps.length ? [...sample.apps] : [];
       if (this.call) {
-        if (app && !this.call.app) this.call.app = app;
+        for (const a of apps) if (!this.call.apps.includes(a)) this.call.apps.push(a);
+        this.call.app = this.call.apps.length ? this.call.apps.join(', ') : null;
       } else if (!this.ignoring && (now - this.onSince) / 1000 >= this.startSec) {
-        this.call = { since: this.onSince, app };
+        this.call = { since: this.onSince, app: apps.length ? apps.join(', ') : null, apps };
         started = this.call;
       }
     } else {
@@ -169,6 +200,7 @@ module.exports = {
   parseMacHelper,
   videoDeviceOpen,
   combine,
+  withoutIgnored,
   windowsAppName,
   CallDetector,
 };

@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseWindowsConsent, parsePactl, parseMacHelper, videoDeviceOpen, combine, windowsAppName, CallDetector } = require('../src/calls');
+const { parseWindowsConsent, parsePactl, parseMacHelper, videoDeviceOpen, combine, withoutIgnored, windowsAppName, CallDetector } = require('../src/calls');
 const { Scheduler } = require('../src/scheduler');
 const { normalize } = require('../src/settings');
 const { addDay, report } = require('../src/history');
@@ -47,12 +47,14 @@ test('Windows: apps with no stop time are using the device now', () => {
 const PACTL = `Source Output #41
 	Driver: protocol-native.c
 	Owner Module: 10
+	Source: 2
 	Properties:
 		media.name = "Peak detect"
 		application.name = "PulseAudio Volume Control"
 		application.process.binary = "pavucontrol"
 Source Output #57
 	Driver: protocol-native.c
+	Source: 2
 	Properties:
 		media.name = "WebRTC VoiceEngine"
 		application.name = "Firefox"
@@ -63,18 +65,40 @@ test('Linux: recording streams, without level meters', () => {
   assert.deepEqual(parsePactl(PACTL), { inUse: true, apps: ['Firefox'] });
   assert.deepEqual(parsePactl(PACTL.split('Source Output #57')[0]), { inUse: false, apps: [] });
   assert.deepEqual(parsePactl(''), { inUse: false, apps: [] });
+  // Recording the computer's own sound (a .monitor source) isn't a call; a microphone source is.
+  const sources = '1\talsa_output.pci.analog-stereo.monitor\tmodule-alsa-card.c\ts16le 2ch 44100Hz\tRUNNING\n2\talsa_input.pci.analog-stereo\tmodule-alsa-card.c\ts16le 2ch 44100Hz\tRUNNING\n';
+  assert.deepEqual(parsePactl(PACTL, sources), { inUse: true, apps: ['Firefox'] });
+  assert.deepEqual(parsePactl(PACTL.replace(/Source: 2/g, 'Source: 1'), sources), { inUse: false, apps: [] });
   assert.equal(videoDeviceOpen(['/dev/null', 'socket:[123]', '/dev/video0']), true);
   assert.equal(videoDeviceOpen(['/dev/null', '/dev/video-loopback-config']), false);
 });
 
 test('macOS helper output, and microphone and camera combined', () => {
-  assert.deepEqual(parseMacHelper('mic=0 camera=1\n'), { inUse: true, mic: false, camera: true, apps: [] });
-  assert.deepEqual(parseMacHelper('mic=0 camera=0'), { inUse: false, mic: false, camera: false, apps: [] });
+  assert.deepEqual(parseMacHelper('mic=0 camera=1\n'), { inUse: true, mic: false, camera: true, apps: [], unnamed: true });
+  assert.deepEqual(parseMacHelper('mic=0 camera=0'), { inUse: false, mic: false, camera: false, apps: [], unnamed: false });
   assert.equal(parseMacHelper('error'), null);
   assert.equal(parseMacHelper(''), null);
-  assert.deepEqual(combine({ inUse: false, apps: [] }, { inUse: true, apps: ['Teams'] }), { inUse: true, mic: false, camera: true, apps: ['Teams'] });
-  assert.deepEqual(combine(null, { inUse: false, apps: [] }), { inUse: false, mic: false, camera: false, apps: [] });
+  assert.deepEqual(combine({ inUse: false, apps: [] }, { inUse: true, apps: ['Teams'] }), { inUse: true, mic: false, camera: true, apps: ['Teams'], unnamed: false });
+  assert.deepEqual(combine(null, { inUse: false, apps: [] }), { inUse: false, mic: false, camera: false, apps: [], unnamed: false });
+  // Linux camera: in use, but no app name.
+  assert.equal(combine({ inUse: false, apps: [] }, { inUse: true, apps: [] }).unnamed, true);
   assert.equal(combine(null, null), null);
+});
+
+test('apps the user said never to count are left out (by name, any case)', () => {
+  const krispOnly = { inUse: true, mic: true, camera: false, apps: ['Krisp'], unnamed: false };
+  assert.deepEqual(withoutIgnored(krispOnly, ['krisp']), { ...krispOnly, apps: [], inUse: false });
+  const both = { inUse: true, mic: true, camera: false, apps: ['Krisp', 'Zoom'], unnamed: false };
+  assert.deepEqual(withoutIgnored(both, ['Krisp']), { ...both, apps: ['Zoom'], inUse: true });
+  // A device in use by an app with no name (macOS, the Linux camera) still counts.
+  const unnamed = { inUse: true, mic: false, camera: true, apps: ['Krisp'], unnamed: true };
+  assert.equal(withoutIgnored(unnamed, ['Krisp']).inUse, true);
+  assert.equal(withoutIgnored(null, ['Krisp']), null);
+  assert.equal(withoutIgnored(both, []), both);
+  // The setting: trimmed, no duplicates (any case), at most 20.
+  assert.deepEqual(normalize({ calls: { ignoreApps: [' Krisp ', 'krisp', '', 42, 'OBS'] } }).calls.ignoreApps, ['Krisp', 'OBS']);
+  assert.deepEqual(normalize({ calls: { ignoreApps: 'Krisp' } }).calls.ignoreApps, []);
+  assert.equal(normalize({ calls: { ignoreApps: Array.from({ length: 30 }, (_, i) => `App${i}`) } }).calls.ignoreApps.length, 20);
 });
 
 // ---- when a call starts and ends
@@ -88,14 +112,14 @@ test('a call starts after 30 s of use, counted from the start, and ends after 60
   assert.equal(d.update(on(), sec(0)).call, null);
   assert.equal(d.update(on(), sec(15)).call, null);
   const r = d.update(on(['Zoom']), sec(30));
-  assert.deepEqual(r.started, { since: sec(0), app: 'Zoom' });
+  assert.deepEqual(r.started, { since: sec(0), app: 'Zoom', apps: ['Zoom'] });
   // A brief release (one sample off) doesn't end or split it.
   assert.ok(d.update(off, sec(45)).call);
   assert.ok(d.update(on(), sec(60)).call);
   assert.equal(d.update(off, sec(75)).ended, null);
   assert.equal(d.update(off, sec(105)).ended, null);
   const end = d.update(off, sec(120));
-  assert.deepEqual(end.ended, { since: sec(0), app: 'Zoom', until: sec(60) });
+  assert.deepEqual(end.ended, { since: sec(0), app: 'Zoom', apps: ['Zoom'], until: sec(60) });
   assert.equal(end.call, null);
 });
 
@@ -192,6 +216,22 @@ test('a false alarm cancelled from the tray never happened', () => {
   assert.deepEqual(run(s, 12.5, 21).map((e) => e.kind), ['stand']);
 });
 
+test('reminders wait 3 hours at most for one call (an app that keeps the microphone on)', () => {
+  const s = new Scheduler(cfg({ sitStand: { enabled: false }, eyes: { enabled: true, everyMin: 20 } }), START);
+  const ev = run(s, 0, 230, { callFrom: 0, callTo: 1000 });
+  assert.equal(ev[0].m, 180);
+  assert.equal(ev[0].kind, 'eyes');
+  assert.equal(ev[0].lines[0], 'Reminders waited 3h 00m for a call, the most they wait.');
+  assert.match(ev[0].lines[1], /keeping your microphone or camera on/);
+  assert.deepEqual(ev.map((e) => e.m), [180, 200, 220], 'reminders as usual after that, though the microphone stays on');
+  assert.equal(s.inCall(), false);
+  assert.equal(s.state.stats.calls, 1);
+  // Once the microphone goes off, the next call is held for again.
+  s.setCall(null, at(231));
+  s.setCall({ since: at(232) }, at(232));
+  assert.equal(s.inCall(), true);
+});
+
 test('tray status in a call, and a call is never carried across a restart', () => {
   const s = new Scheduler(cfg(), START);
   s.setCall({ since: at(0), app: 'Teams' }, at(0));
@@ -203,9 +243,9 @@ test('tray status in a call, and a call is never carried across a restart', () =
 });
 
 test('calls setting, and call time in the history and reports', () => {
-  assert.deepEqual(normalize(null).calls, { enabled: true });
-  assert.deepEqual(normalize({ calls: { enabled: 'yes' } }).calls, { enabled: true });
-  assert.deepEqual(normalize({ calls: { enabled: false } }).calls, { enabled: false });
+  assert.deepEqual(normalize(null).calls, { enabled: true, ignoreApps: [] });
+  assert.deepEqual(normalize({ calls: { enabled: 'yes' } }).calls, { enabled: true, ignoreApps: [] });
+  assert.deepEqual(normalize({ calls: { enabled: false } }).calls, { enabled: false, ignoreApps: [] });
   let days = addDay([], { date: '2026-12-01', activeMin: 300, callMin: 90, calls: 3 });
   days = addDay(days, { date: '2026-12-01', activeMin: 60, callMin: 30, calls: 1 });
   days = addDay(days, { date: '2026-12-02', activeMin: 20, callMin: 45, calls: 1 }); // never more than active in a row

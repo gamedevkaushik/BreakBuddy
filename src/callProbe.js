@@ -84,8 +84,9 @@ function createProbe(app, platform = process.platform) {
   return {
     name: 'PulseAudio / PipeWire (pactl) and video devices',
     async check() {
-      const out = await run('pactl', ['list', 'source-outputs'], { LANG: 'C', LC_ALL: 'C' });
-      const mic = out === null ? null : parsePactl(out);
+      const C = { LANG: 'C', LC_ALL: 'C' };
+      const [out, sources] = await Promise.all([run('pactl', ['list', 'source-outputs'], C), run('pactl', ['list', 'sources', 'short'], C)]);
+      const mic = out === null ? null : parsePactl(out, sources);
       // The camera only matters when the microphone isn't already in use.
       const cam = mic && mic.inUse ? null : await linuxCameraInUse();
       return combine(mic, cam);

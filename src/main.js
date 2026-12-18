@@ -25,7 +25,7 @@ const { applyStartAtLogin } = require('./autostart');
 const { enqueue, slot } = require('./popupQueue');
 const { presentation, EMERGENCY_HOLD_MS } = require('./presentation');
 const { RELEASES_API, RELEASES_PAGE, DAY_MS, newerRelease, safeReleaseUrl, checkDue } = require('./updates');
-const { CallDetector } = require('./calls');
+const { CallDetector, withoutIgnored } = require('./calls');
 const { createProbe } = require('./callProbe');
 
 const TICK_MS = 15 * 1000;
@@ -106,7 +106,7 @@ function checkCalls() {
   sample
     .then((s) => {
       callSample = s;
-      const r = callDetector.update(s, new Date());
+      const r = callDetector.update(withoutIgnored(s, store.data.calls.ignoreApps), new Date());
       applyCall(new Date(), r.ended ? r.ended.until : undefined);
     })
     .catch(() => {})
@@ -127,7 +127,13 @@ function applyCall(now = new Date(), endedAt = undefined) {
   const was = scheduler.inCall();
   scheduler.setCall(currentCall(now), now, endedAt);
   if (!was && scheduler.inCall()) clearScreenForCall();
-  if (was !== scheduler.inCall()) refreshTray();
+  if (was !== scheduler.inCall()) callsChanged();
+}
+
+/** The tray and an open Settings window show whether a call is on. */
+function callsChanged() {
+  refreshTray();
+  if (settingsWin && !settingsWin.isDestroyed()) settingsWin.webContents.send('calls:changed');
 }
 
 /** A call started: put away the pop-up and any full-screen break. They aren't answered; the catch-up comes after. */
@@ -153,11 +159,28 @@ function endCall() {
     callDetector.ignore(); // "Not in a call": a false alarm, not counted
     scheduler.cancelCall();
   }
-  refreshTray();
+  callsChanged();
+}
+
+/** "Never count Krisp as a call": for an app that keeps the microphone or camera on (Windows and Linux name it). */
+function ignoreCallApp(name) {
+  const ignoreApps = [...store.data.calls.ignoreApps, name];
+  const saved = store.save({ ...store.data, calls: { ...store.data.calls, ignoreApps } });
+  scheduler.updateSettings(saved, new Date());
+  pushSettingsToWindow(saved);
+  callDetector.ignore();
+  scheduler.cancelCall();
+  callsChanged();
 }
 
 function callItems() {
-  if (scheduler.inCall()) return [{ label: manualMeeting ? 'Meeting over' : 'Not in a call', click: () => endCall() }];
+  if (scheduler.inCall()) {
+    const apps = !manualMeeting && callDetector.call ? callDetector.call.apps.slice(0, 3) : [];
+    return [
+      { label: manualMeeting ? 'Meeting over' : 'Not in a call', click: () => endCall() },
+      ...apps.map((name) => ({ label: `Never count ${name} as a call`, click: () => ignoreCallApp(name) })),
+    ];
+  }
   return [
     {
       label: "I'm in a meeting",
@@ -1197,6 +1220,38 @@ async function selfTestCalls(step, shots) {
     over.click();
     if (scheduler.inCall()) throw new Error('meeting not over');
   });
+  // An app that keeps the microphone on (Windows and Linux name it): "Never count Krisp as a call".
+  selfTestSample = { inUse: true, mic: true, camera: false, apps: ['Krisp'], unnamed: false };
+  checkCalls();
+  await wait(400);
+  const never = buildMenu().items.find((i) => i.label === 'Never count Krisp as a call');
+  step('calls: Never count an app as a call', () => {
+    if (!scheduler.inCall() || !never) throw new Error(JSON.stringify(menuLabels()));
+    const calls = scheduler.state.stats.calls;
+    never.click();
+    if (scheduler.inCall()) throw new Error('still in a call');
+    if (!store.data.calls.ignoreApps.includes('Krisp')) throw new Error(JSON.stringify(store.data.calls));
+    if (scheduler.state.stats.calls !== calls) throw new Error('the false alarm was counted');
+  });
+  await wait(100);
+  checkCalls();
+  await wait(400);
+  step('calls: an ignored app no longer starts a call', () => {
+    if (scheduler.inCall()) throw new Error('in a call');
+  });
+  openSettings('reminders');
+  await wait(600);
+  const ignoredShown = await settingsWin.webContents.executeJavaScript(
+    `({ list: !document.getElementById('ignoredApps').hidden && document.getElementById('ignoredList').textContent, status: document.getElementById('callStatus').textContent })`,
+  );
+  step('calls: Settings lists the ignored app', () => {
+    if (!ignoredShown.list || !ignoredShown.list.includes('Krisp')) throw new Error(JSON.stringify(ignoredShown));
+    if (ignoredShown.status.startsWith('In a call')) throw new Error(`status still says: ${ignoredShown.status}`);
+  });
+  await capture(settingsWin, 'settings-calls-ignored', shots);
+  selfTestSample = { inUse: false, mic: false, camera: false, apps: [] };
+  checkCalls();
+  await wait(300);
   // The real check on this computer (Linux CI usually has no pactl: then it can't tell, which is allowed there).
   const real = await createProbe(app).check();
   step('calls: the real microphone and camera check answers', () => {
