@@ -135,7 +135,7 @@ on Linux `capturePage()` of a hidden window never settles.
 
 Pre-1.0: versions stay 0.x (GitHub pre-releases) until the owner decides it's ready for a public 1.0.
 
-Done: everything above; 207 unit tests passing; smoke test passing on Linux.
+Done: everything above; 208 unit tests passing; smoke test passing on Linux.
 **macOS:** runs from source and packaged (Apple silicon, Dec 2026; the self-test passes in both). Not yet checked on a Mac:
 opening a downloaded copy past Gatekeeper, the notifications permission, start at sign-in.
 Mac builds are signed ad hoc (`mac.identity: "-"`), not with an Apple certificate. Don't remove it without a real one:

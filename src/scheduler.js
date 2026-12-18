@@ -574,8 +574,9 @@ class Scheduler {
       const since = call.since || now;
       if (st.callCapped === since.getTime()) return; // this call already reached the limit
       if (!st.call) {
-        // The screen is cleared for the call. It cut a break short: nobody knows yet whether they sit or stand now.
-        const askPosture = this.onBreak() && this.asksInCall();
+        // The screen is cleared for the call. It cut a break short (or the question after the last call is still open):
+        // nobody knows yet whether they sit or stand now.
+        const askPosture = (this.onBreak() || this.askedKind() === 'posture') && this.asksInCall();
         this.unask(now);
         st.call = { since, app: call.app || null, countedMin: 0, sit: 0, stand: 0, other: 0, askPosture };
       } else if (call.app && !st.call.app) st.call.app = call.app;

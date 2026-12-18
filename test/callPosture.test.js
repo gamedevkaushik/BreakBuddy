@@ -116,6 +116,24 @@ test('a call that cuts a break short asks which it is, and nothing is guessed un
   }
 });
 
+test('back-to-back calls: "Sitting or standing?" left open is asked again in the next call, not guessed', () => {
+  const s = make({ longBreak: { enabled: true, everyMin: 30, durationMin: 10 }, sitStand: { sitMin: 90, maxSitMin: 120 } });
+  run(s, 0.25, 32);
+  assert.ok(s.onBreak());
+  s.setCall({ since: at(32) }, at(32));
+  assert.deepEqual(kinds(run(s, 32.25, 40)), ['32.25:posture']);
+  s.setCall(null, at(40));
+  run(s, 40.25, 42);
+  const { sitMin, standMin } = s.state.stats;
+  s.setCall({ since: at(42) }, at(42));
+  assert.deepEqual(kinds(run(s, 42.25, 50)), ['42.25:posture']);
+  assert.deepEqual([s.state.stats.callSitMin, s.state.stats.callStandMin, s.posture()], [0, 0, null]);
+  s.setPosture('stand', at(50));
+  run(s, 50.25, 54);
+  near(s.state.stats.callStandMin, 4);
+  assert.deepEqual([s.state.stats.sitMin, s.state.stats.standMin], [sitMin, standMin]);
+});
+
 test('unanswered "Time to stand?" when the call ends becomes the normal reminder', () => {
   const s = make();
   s.setCall({ since: at(0) }, at(0));
