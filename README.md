@@ -17,7 +17,8 @@ Runs quietly in the system tray (menu bar on macOS) on **Windows, macOS and Linu
   reminder, or *I drank a glass of water* in the tray menu, to count one
 - **Calls and meetings**: while an app is using your microphone or camera (Zoom, Teams, Slack, Discord, a meeting in
   the browser, ...), reminders wait, and one catch-up reminder comes when the call ends. BreakBuddy only asks the system
-  whether the microphone or camera is in use; it never hears or sees anything. Listening in with both off? Use
+  whether the microphone or camera is in use; it never hears or sees anything. Settings → Reminders shows what it sees
+  right now, so you can check it in a test call. Listening in with both off? Use
   *I'm in a meeting* in the tray menu. Reminders wait 3 hours at most for one call. On Windows and Linux, an app that
   keeps the microphone on (a noise-cancelling tool, say) can be left out with *Never count … as a call*. Calls
   are counted on their own in your history, apart from sitting and standing

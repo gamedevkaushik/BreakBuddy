@@ -69,11 +69,16 @@ on Linux `capturePage()` of a hidden window never settles.
   settings.js (sitting, standing, calls, other, with breaks on top; series colours `--sit` / `--stand` / `--call` / `--brk` / `--other` in settings.css, every pair checked for colour blindness in both themes). Tested in
   `test/history.test.js`.
 - `src/calls.js`: call and meeting detection, pure: parses what the system reports about microphone and camera use
-  (`parseWindowsConsent` for `reg query ...\ConsentStore\microphone|webcam /s`, `parsePactl`, `parseMacHelper`) and
-  `CallDetector` (a call starts after 30 s of mic or camera use, ends after 60 s of neither; `ignore()` for "Not in a
-  call"), `withoutIgnored()` (`calls.ignoreApps`, from the tray's "Never count X as a call"; Windows and Linux name
+  (`parseWindowsHelper`, `parseWindowsConsent` for `reg query ...\ConsentStore\microphone|webcam /s`, `parsePactl`,
+  `parseMacHelper`) and `CallDetector` (a call starts after 30 s of mic or camera use, ends after 60 s of neither; `ignore()`
+  for "Not in a call"; each app is followed on its own, so one that keeps the microphone on, or was ignored, can't hide a
+  meeting in another), `withoutIgnored()` (`calls.ignoreApps`, from the tray's "Never count X as a call"; Windows and Linux name
   the app, macOS can't), and on Linux recordings of a `.monitor` source (the computer's own sound) don't count.
-  `src/callProbe.js` runs the commands; on macOS it runs `native/mac/mic-in-use.c`, built as a universal binary
+  `src/callProbe.js` runs the commands. On Windows it runs `native/win/CallProbe.cs` (Core Audio recording sessions, Media
+  Foundation camera activity; C# 5, built with the .NET Framework compiler that is part of Windows, shipped via
+  `win.extraResources`). The registry's privacy log is only the fallback (`unreliable`, said in Settings): Windows 11 stopped
+  updating it in autumn 2026 (builds 26200 and 26300, switched on gradually), so v0.4.0 and v0.4.1 miss every call there.
+  Teams records in `msedgewebview2.exe`; the helper prints the parent processes so it's counted as `MSTeams`. On macOS it runs `native/mac/mic-in-use.c`, built as a universal binary
   by `scripts/build-helpers.js` (`prestart` and electron-builder's `beforePack`) and shipped via `mac.extraResources`.
   Checked on a real Mac with a meeting in a browser: muted mic still reads as in use, camera on/off seen. Scheduler:
   `setCall()` / `cancelCall()`; in a call reminders wait and idle isn't time away (mode `call`), for at most
@@ -90,8 +95,9 @@ on Linux `capturePage()` of a hidden window never settles.
   main.js: probe every tick, a call start clears the pop-up and any full-screen break, tray "I'm in a meeting"
   (manual, timed) / "Meeting over" / "Not in a call" / "Never count X as a call". Tested in `test/calls.test.js`;
   CI also runs the real check (`scripts/check-call-probe.js`) on each system against stand-ins: a PulseAudio null
-  source recorded by `parecord` and a stand-in `/dev/video9` on Linux, privacy-log registry entries on Windows, the
-  helper on macOS. Not yet tried during a live call on Windows or Linux.
+  source recorded by `parecord` and a stand-in `/dev/video9` on Linux, the helper on macOS, and on Windows the privacy-log
+  fallback plus (job `test-windows-audio`) the helper with a virtual sound card that `native/win/FakeMeeting.cs` records from.
+  Not yet tried during a live call on Windows or Linux.
 - `src/main.js`: Electron main process: tray + menu (rebuilt every 15 s tick), pop-up window queue, system notifications,
   idle via `powerMonitor.getSystemIdleTime()` plus lock-screen events, IPC handlers, first-run opens settings, self-test.
 - `src/popupQueue.js`: pure pop-up queue rules: a newer reminder replaces an older one of the same kind
@@ -131,11 +137,11 @@ on Linux `capturePage()` of a hidden window never settles.
   `settings.html`/`settings.js` (bind with `data-path="section.key"`), add a test.
 - `appId` is `io.github.breakbuddy` (also used as the Windows AppUserModelID in main.js; keep them in sync).
 
-## Status (v0.4.1, Dec 2026)
+## Status (v0.4.2, Dec 2026)
 
 Pre-1.0: versions stay 0.x (GitHub pre-releases) until the owner decides it's ready for a public 1.0.
 
-Done: everything above; 208 unit tests passing; smoke test passing on Linux.
+Done: everything above; 212 unit tests passing; smoke test passing on Linux.
 **macOS:** runs from source and packaged (Apple silicon, Dec 2026; the self-test passes in both). Not yet checked on a Mac:
 opening a downloaded copy past Gatekeeper, the notifications permission, start at sign-in.
 Mac builds are signed ad hoc (`mac.identity: "-"`), not with an Apple certificate. Don't remove it without a real one:

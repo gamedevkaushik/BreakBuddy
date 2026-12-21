@@ -48,13 +48,14 @@ jobs:
           node scripts/check-call-probe.js in-use
           kill $cam; sleep 1
           node scripts/check-call-probe.js idle
-      # Call detection, with BreakBuddy's real check: privacy-log entries as Windows writes them for an app
-      # using the microphone (a desktop app) and the camera (a Store app), then stopping.
-      - name: Call detection (Windows)
+      # Call detection without the helper (not built yet here), so from the privacy log: entries as Windows writes
+      # them for an app using the microphone (a desktop app) and the camera (a Store app), then stopping.
+      # test-windows-audio below checks the helper.
+      - name: Call detection (Windows, privacy log)
         if: runner.os == 'Windows'
         shell: pwsh
         run: |
-          function Check { node scripts/check-call-probe.js @args; if ($LASTEXITCODE) { exit 1 } }
+          function Check { node scripts/check-call-probe.js @args --fallback; if ($LASTEXITCODE) { exit 1 } }
           $base = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore'
           $mic = "$base\microphone\NonPackaged\C:#Tools#FakeMeeting#FakeMeeting.exe"
           $cam = "$base\webcam\MSTeams_8wekyb3d8bbwe"
@@ -82,6 +83,73 @@ jobs:
           timeout 180 xvfb-run -a npx electron --no-sandbox --disable-gpu . || code=$?
           cat /tmp/bbtest/report.json || echo "no report (exit $code)"
           exit $code
+
+  # Call detection on Windows with the real helper and a real recording: a virtual sound card (VB-CABLE, set up by
+  # an action pinned to one commit), and stand-in apps that record from it, one the way Teams does.
+  test-windows-audio:
+    timeout-minutes: 20
+    runs-on: windows-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+      - name: Build the helper and the stand-in apps
+        shell: pwsh
+        run: |
+          node scripts/build-helpers.js
+          if (-not (Test-Path native/bin/call-probe.exe)) { exit 1 }
+          mkdir fake | Out-Null
+          & "$env:WINDIR\Microsoft.NET\Framework64\v4.0.30319\csc.exe" /nologo /out:fake\FakeMeeting.exe native\win\FakeMeeting.cs
+          if ($LASTEXITCODE) { exit 1 }
+          copy fake\FakeMeeting.exe fake\ms-teams.exe
+          copy fake\FakeMeeting.exe fake\msedgewebview2.exe
+      - name: No sound card
+        run: node scripts/check-call-probe.js idle
+      - uses: LABSN/sound-ci-helpers@8d23f568d34e481a2ce2bc94445795476d29b53a # v1.0.5
+      # Windows Server doesn't let programs record until microphone access is allowed.
+      - name: Allow microphone access on this machine
+        shell: pwsh
+        run: |
+          $store = 'Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone'
+          foreach ($k in "HKLM:\$store", "HKCU:\$store", "HKCU:\$store\NonPackaged") {
+            Write-Host "$k was: $((Get-ItemProperty -Path $k -ErrorAction SilentlyContinue).Value)"
+            if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
+            Set-ItemProperty -Path $k -Name Value -Value Allow
+          }
+          $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+          if (-not (Test-Path $policy)) { New-Item -Path $policy -Force | Out-Null }
+          Set-ItemProperty -Path $policy -Name LetAppsAccessMicrophone -Type DWord -Value 1
+          Get-PnpDevice -Class AudioEndpoint | Format-Table Status, FriendlyName
+      - name: Call detection (Windows, helper)
+        shell: pwsh
+        run: |
+          function Check { node scripts/check-call-probe.js @args; if ($LASTEXITCODE) { native\bin\call-probe.exe; exit 1 } }
+          function During([string]$exe, [string[]]$with, [scriptblock]$check) {
+            $p = Start-Process -PassThru -NoNewWindow "fake\$exe" -ArgumentList $with
+            Start-Sleep 3
+            if ($p.HasExited) { Write-Host "$exe stopped early: $($p.ExitCode)"; exit 1 }
+            & $check
+            $p.WaitForExit()
+            Start-Sleep 1
+          }
+          Check idle
+          # Playing sound (a video) isn't a call; recording is, by its app; Teams records in WebView2.
+          During FakeMeeting.exe play, 8 { Check idle }
+          During FakeMeeting.exe rec, 8 { Check in-use FakeMeeting }
+          Check idle
+          During ms-teams.exe start, "$pwd\fake\msedgewebview2.exe", rec, 8 { Check in-use MSTeams }
+          Check idle
+          # An app that crashed leaves "in use" in the privacy log: not a call.
+          $k = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone\MSTeams_8wekyb3d8bbwe'
+          New-Item -Path $k -Force | Out-Null
+          New-ItemProperty -Path $k -Name LastUsedTimeStart -PropertyType QWord -Value 134000000000000000 -Force | Out-Null
+          New-ItemProperty -Path $k -Name LastUsedTimeStop -PropertyType QWord -Value 0 -Force | Out-Null
+          Check idle
 
   # macOS runs on its own, first on an Apple silicon runner. GitHub often has none free
   # ("The job was not acquired by Runner"), so if that run didn't pass, try an Intel Mac runner.

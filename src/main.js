@@ -132,8 +132,11 @@ function checkCalls() {
   sample
     .then((s) => {
       callSample = s;
-      const r = callDetector.update(withoutIgnored(s, store.data.calls.ignoreApps), new Date());
-      applyCall(new Date(), r.ended ? r.ended.until : undefined);
+      const now = new Date();
+      const r = callDetector.update(withoutIgnored(s, store.data.calls.ignoreApps), now);
+      // One call ended and another goes on (an app that keeps the microphone on reached the limit): two calls.
+      if (r.ended && r.call) keepInStep(() => scheduler.setCall(null, now, r.ended.until));
+      applyCall(now, r.ended ? r.ended.until : undefined);
     })
     .catch(() => {})
     .finally(() => {
@@ -194,8 +197,7 @@ function ignoreCallApp(name) {
   const saved = store.save({ ...store.data, calls: { ...store.data.calls, ignoreApps } });
   scheduler.updateSettings(saved, new Date());
   pushSettingsToWindow(saved);
-  callDetector.ignore();
-  keepInStep(() => scheduler.cancelCall());
+  if (!callDetector.leaveOut(name)) keepInStep(() => scheduler.cancelCall());
   callsChanged();
 }
 
@@ -225,6 +227,8 @@ function callInfo() {
     enabled: store.data.calls.enabled,
     checked: callSample !== undefined,
     available: Boolean(callSample),
+    unreliable: Boolean(callSample && callSample.unreliable),
+    detail: (callSample && callSample.detail) || '',
     inCall: scheduler.inCall(),
     how: (callProbe || (callProbe = createProbe(app))).name,
   };
@@ -1662,6 +1666,7 @@ async function selfTestHistory(step, shots) {
   });
   const shown = await settingsWin.webContents.executeJavaScript(
     `(async () => { document.querySelector('[data-tab="history"]').click(); await new Promise((r) => setTimeout(r, 600));
+      document.getElementById('prevPeriod').click(); await new Promise((r) => setTimeout(r, 400)); // on a Monday this week is still empty
       const hit = document.querySelector('#chart .hit:last-of-type'); hit.dispatchEvent(new MouseEvent('mouseenter'));
       return { tiles: [...document.querySelectorAll('.tile')].map((t) => t.innerText.replace(/\\s+/g, ' ')),
         days: document.querySelectorAll('#chart .hit').length, bars: document.querySelectorAll('#chart .bar').length,
@@ -1670,6 +1675,7 @@ async function selfTestHistory(step, shots) {
   await capture(settingsWin, 'history-week', shots);
   const month = await settingsWin.webContents.executeJavaScript(
     `(async () => { document.querySelector('.seg [data-kind="month"]').click(); await new Promise((r) => setTimeout(r, 600));
+      if (new Date().getDate() < 3) { document.getElementById('prevPeriod').click(); await new Promise((r) => setTimeout(r, 400)); }
       document.activeElement.blur();
       return { label: document.getElementById('periodLabel').textContent, columns: document.querySelectorAll('#chart .hit').length }; })()`,
   );
