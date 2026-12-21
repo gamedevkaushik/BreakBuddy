@@ -2,7 +2,8 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { parseWindowsConsent, parsePactl, parseMacHelper, videoDeviceOpen, combine, withoutIgnored, windowsAppName, CallDetector } = require('../src/calls');
+const { parseWindowsConsent, parseWindowsHelper, parsePactl, parseMacHelper, videoDeviceOpen, combine, withoutIgnored, windowsAppName, CallDetector } = require('../src/calls');
+const { createProbe } = require('../src/callProbe');
 const { Scheduler } = require('../src/scheduler');
 const { normalize } = require('../src/settings');
 const { addDay, report } = require('../src/history');
@@ -42,6 +43,50 @@ test('Windows: apps with no stop time are using the device now', () => {
   const other = `HKEY_CURRENT_USER\\x\\webcam\\Microsoft.WindowsCamera_8wekyb3d8bbwe\r\n    LastUsedTimeStart    REG_QWORD    0x1\r\n    LastUsedTimeStop    REG_QWORD    0x0\r\n`;
   assert.deepEqual(parseWindowsConsent(other), { inUse: false, apps: [] });
   assert.equal(windowsAppName('HKEY\\x\\NonPackaged\\C:#Program Files#Slack#slack.exe'), 'slack');
+});
+
+// The helper, as Teams looks: it records in WebView2, which Teams started.
+const TEAMS = 'mic=1 camera=0\r\nmic\tmsedgewebview2.exe<msedgewebview2.exe<ms-teams.exe<explorer.exe\r\n';
+
+test('Windows helper: which apps use the microphone and camera', () => {
+  assert.deepEqual(parseWindowsHelper(TEAMS), { mic: { inUse: true, apps: ['MSTeams'] }, camera: { inUse: false, apps: [] } });
+  assert.deepEqual(parseWindowsHelper('mic=1 camera=1\nmic\tZoom.exe<explorer.exe\nmic\tchrome.exe<chrome.exe\ncamera\tZoom.exe<explorer.exe\n'), {
+    mic: { inUse: true, apps: ['Zoom', 'chrome'] },
+    camera: { inUse: true, apps: ['Zoom'] },
+  });
+  // WebView2 with no known owner, a process that is gone, and programs that are never a call.
+  assert.deepEqual(parseWindowsHelper('mic=1 camera=?\nmic\tmsedgewebview2.exe\nmic\t\n'), { mic: { inUse: true, apps: ['msedgewebview2', 'Unknown app'] }, camera: null });
+  assert.equal(parseWindowsHelper('mic=1 camera=0\nmic\tsvchost.exe<services.exe\nmic\tSystemSettings.exe\n').mic.inUse, false);
+  assert.equal(parseWindowsHelper(''), null);
+  assert.equal(parseWindowsHelper(null), null);
+  assert.equal(parseWindowsHelper('Unhandled exception'), null);
+});
+
+test('Windows: the helper decides; the privacy log is only the fallback', async () => {
+  const probe = (helper, log) => {
+    const asked = [];
+    const exec = async (cmd, args) => {
+      if (cmd !== 'reg') return helper;
+      asked.push(/(microphone|webcam)$/.exec(args[1])[1]);
+      return log;
+    };
+    return createProbe(null, 'win32', exec)
+      .check()
+      .then((r) => ({ r, asked }));
+  };
+  // Windows 11 since autumn 2026: Teams records, the log says nothing is in use.
+  const stopped = WIN.replace(/0x0\n/g, '0x1db5e3a2b7c7777\n');
+  const teams = await probe(TEAMS, stopped);
+  assert.deepEqual([teams.r.inUse, teams.r.apps, teams.r.unreliable, teams.asked], [true, ['MSTeams'], undefined, []]);
+  assert.equal(teams.r.detail, 'Microphone in use by MSTeams, camera not in use.');
+  // A crashed app left "in use" in the log: not a call.
+  assert.equal((await probe('mic=0 camera=0\n', WIN)).r.inUse, false);
+  // No camera answer: only that comes from the log.
+  assert.deepEqual((await probe('mic=0 camera=?\n', stopped)).asked, ['webcam']);
+  // The helper can't run: the log, marked as unreliable. Nothing answers: unknown.
+  const old = await probe(null, WIN);
+  assert.deepEqual([old.r.apps, old.r.unreliable], [['MSTeams', 'Discord'], true]);
+  assert.equal((await probe(null, null)).r, null);
 });
 
 const PACTL = `Source Output #41
@@ -143,6 +188,44 @@ test('"Not in a call" ignores the microphone until it goes off', () => {
   d.update(off, sec(315));
   d.update(on(), sec(330));
   assert.ok(d.update(on(), sec(360)).started);
+});
+
+test('an app that keeps the microphone on does not hide a meeting in another app', () => {
+  // Krisp all day from 0, Teams from 300 to 360 (minutes).
+  const day = (d, from, to, apps, calls) => {
+    for (let m = from; m < to; m += 0.25) {
+      const r = d.update(apps(m).length ? on(apps(m)) : off, at(m));
+      if (r.ended) calls.push(`${Math.round((r.ended.since - START) / 60000)}-${Math.round((r.ended.until - START) / 60000)} ${r.ended.app}`);
+    }
+  };
+  const meeting = (m) => (m >= 300 && m < 360 ? ['Krisp', 'MSTeams'] : ['Krisp']);
+  const d = new CallDetector();
+  const calls = [];
+  day(d, 0, 400, meeting, calls);
+  assert.deepEqual(calls, ['0-180 Krisp', '300-360 MSTeams']);
+  // The same after "Not in a call" for Krisp.
+  const d2 = new CallDetector();
+  const calls2 = [];
+  day(d2, 0, 10, meeting, calls2);
+  assert.ok(d2.ignore());
+  day(d2, 10, 400, meeting, calls2);
+  assert.deepEqual(calls2, ['300-360 MSTeams']);
+  // A meeting going on when Krisp reaches the limit: it goes on as its own call.
+  const d3 = new CallDetector();
+  const calls3 = [];
+  day(d3, 0, 250, (m) => (m >= 150 && m < 200 ? ['Krisp', 'MSTeams'] : ['Krisp']), calls3);
+  assert.deepEqual(calls3, ['0-180 Krisp, MSTeams', '180-200 MSTeams']);
+});
+
+test('"Never count ... as a call" keeps a call that another app is in', () => {
+  const d = new CallDetector();
+  d.update(on(['Krisp', 'Zoom']), sec(0));
+  d.update(on(['Krisp', 'Zoom']), sec(30));
+  assert.equal(d.leaveOut('krisp'), true);
+  assert.equal(d.call.app, 'Zoom');
+  assert.ok(d.update(on(['Zoom']), sec(45)).call);
+  assert.equal(d.leaveOut('Zoom'), false);
+  assert.equal(d.call, null);
 });
 
 // ---- what the reminders do

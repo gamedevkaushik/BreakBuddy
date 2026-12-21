@@ -456,9 +456,10 @@ function renderHistory(info) {
 function renderCalls(info) {
   const el = $('#callStatus');
   if (!info || !info.enabled) el.textContent = 'Off: reminders show during calls too.';
-  else if (info.inCall) el.textContent = 'In a call now: reminders are waiting.';
+  else if (info.inCall) el.textContent = `In a call now: reminders are waiting. ${info.detail}`.trim();
   else if (!info.checked) el.textContent = 'Checking…';
-  else if (info.available) el.textContent = `Works on this computer (${info.how}). Not in a call now.`;
+  else if (info.unreliable) el.textContent = `May miss calls on this computer: only an old Windows record answers. Use I'm in a meeting in the tray menu. ${info.detail}`;
+  else if (info.available) el.textContent = `Works on this computer (${info.how}). ${info.detail} Not in a call now.`;
   else el.textContent = `Can't check on this computer (${info.how}). Use I'm in a meeting in the tray menu.`;
 }
 
