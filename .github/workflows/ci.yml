@@ -111,6 +111,20 @@ jobs:
       - name: No sound card
         run: node scripts/check-call-probe.js idle
       - uses: LABSN/sound-ci-helpers@8d23f568d34e481a2ce2bc94445795476d29b53a # v1.0.5
+      # Windows Server doesn't let programs record until microphone access is allowed.
+      - name: Allow microphone access on this machine
+        shell: pwsh
+        run: |
+          $store = 'Software\Microsoft\Windows\CurrentVersion\CapabilityAccessManager\ConsentStore\microphone'
+          foreach ($k in "HKLM:\$store", "HKCU:\$store", "HKCU:\$store\NonPackaged") {
+            Write-Host "$k was: $((Get-ItemProperty -Path $k -ErrorAction SilentlyContinue).Value)"
+            if (-not (Test-Path $k)) { New-Item -Path $k -Force | Out-Null }
+            Set-ItemProperty -Path $k -Name Value -Value Allow
+          }
+          $policy = 'HKLM:\SOFTWARE\Policies\Microsoft\Windows\AppPrivacy'
+          if (-not (Test-Path $policy)) { New-Item -Path $policy -Force | Out-Null }
+          Set-ItemProperty -Path $policy -Name LetAppsAccessMicrophone -Type DWord -Value 1
+          Get-PnpDevice -Class AudioEndpoint | Format-Table Status, FriendlyName
       - name: Call detection (Windows, helper)
         shell: pwsh
         run: |
