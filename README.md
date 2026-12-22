@@ -3,11 +3,13 @@
 Break reminders for long desk days, with first-class support for sit-stand desks.
 Runs quietly in the system tray (menu bar on macOS) on **Windows, macOS and Linux**.
 
-- **Made for your setup**: pick where you work and the cycle, wording, movements and tips follow. Switch any time from the tray (*Working at*):
+- **Made for where you work**: pick your place and the cycle, wording, movements and tips follow:
   - **Sit-stand desk**: sit, stand, move (default 20 / 8 / 2 minutes)
   - **Sitting desk**: stand up and move for 3 minutes after every 30 minutes of sitting
   - **Standing desk, no chair**: rest your legs for 5 minutes after every 30 minutes of standing, with leg-relief movements
-  - **Home (sofa, bed or any chair)**: get up and move every 25 minutes, with movements and tips that counter slumping
+  - **Sofa, bed or any chair**: get up and move every 25 minutes, with movements and tips that counter slumping
+- **More than one place?** Tick them all. BreakBuddy asks where you are at the start of the working day (you can turn that off), and
+  the tray menu switches with one click. Each place keeps its own times
 - **29 short movements**: neck, shoulders, back, chest, hips, legs, feet, wrists, eyes and walking, each matched to the setups it suits
 - **Keep going or correct it**: comfortable? *Keep sitting* / *Keep standing* adds 10 minutes (up to a limit you set). Didn't switch when reminded? Pick *Sitting* or *Standing* in the tray menu and the next reminder is based on when you really changed position
 - **Gentle, Balanced or Frequent**: one choice (Settings → Setup → *How often*) sets how often every reminder comes, so you don't have to
@@ -80,7 +82,7 @@ Click (Windows/Linux) or open (macOS) the tray icon to see what's coming next an
 - **I drank a glass of water**: count a glass toward today's goal
 - **I'm in a meeting** (30 min / 1 h / 2 h): hold reminders when BreakBuddy can't tell; **Not in a call** for a false alarm
 - **Pause / Resume reminders**
-- **Working at**: switch your setup
+- **Switch to …** (or **Working at**, unless you work in exactly two places): change where you're working
 - **Settings…**
 - **Show a test reminder**
 - **Check for updates** (and **Update available** when there is one)

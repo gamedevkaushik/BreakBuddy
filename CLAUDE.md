@@ -15,7 +15,7 @@ npm run dist:mac          # build .dmg on a Mac; dist:win / dist:linux on those 
 ```
 
 Headless smoke test (used in CI on Linux): `BREAKBUDDY_SELFTEST=/tmp/bbtest xvfb-run -a npx electron --no-sandbox --disable-gpu .`
-It opens the tray, a pop-up and the settings window, edits a setting, switches the setup and picks a pace ("How often") through the UI, clicks through the first-run welcome, checks the tray icon for paused (and the macOS countdown), then for each
+It opens the tray, a pop-up and the settings window, edits a setting, switches the setup and picks a pace ("How often") through the UI, clicks through the first-run welcome, checks the tray icon for paused (and the macOS countdown), answers "Where are you working today?" and switches between two places, then for each
 setup switches from the tray, shows its cycle reminder in the real pop-up and undoes it from the tray, clicks every
 Settings tab, sets a water goal and counts glasses from the water pop-up and the tray, fakes a call (reminders wait, the
 pop-up is put away, the tiny sit or stand and water pop-ups are answered, an update notice waits, the catch-up comes after; a call during a break asks which it is) and asks the real microphone/camera check once, answers a 15-minute break
@@ -57,6 +57,10 @@ on Linux `capturePage()` of a hidden window never settles.
   posture counts from its real start (next reminder no sooner than `graceMin`), otherwise the switch starts now. Test anything here in `test/scheduler.test.js` with simulated time.
   Tray: `status()` is the text; `trayState(mode)` (normal / paused / call / break) picks the icon and must agree with it, so both check in
   the same order; `countdown()` is the first timer of `upcoming()`. Tested in `test/trayState.test.js`.
+  Places: `settings.places` is every setup the user works in and always includes `setup`, the one now. With more than one,
+  `placeCard()` ("Where are you working today?", kind `place`, `mini`) comes at the start of the working day (`state.placeDue`; with no working
+  hours only after time away, never at midnight in the middle of work). It waits through `ask()` like the others, for 5 min; no answer = the last place. Not
+  in the history. main.js: `popup:place`, `placeItems()` in the tray. Tested in `test/places.test.js`.
 - `src/settings.js`: defaults, `normalize()` (merges, clamps, rejects junk; always run user input through it), and
   `SettingsStore` (atomic write to `settings.json` in Electron's userData folder).
 - `src/pace.js`: "How often" in Settings, pure: `PACES` (gentle / balanced / frequent: the times of every setup's cycle, eyes, long
@@ -148,11 +152,11 @@ on Linux `capturePage()` of a hidden window never settles.
   `settings.html`/`settings.js` (bind with `data-path="section.key"`), add a test.
 - `appId` is `io.github.breakbuddy` (also used as the Windows AppUserModelID in main.js; keep them in sync).
 
-## Status (v0.4.2, Dec 2026)
+## Status (v0.4.5, Dec 2026)
 
 Pre-1.0: versions stay 0.x (GitHub pre-releases) until the owner decides it's ready for a public 1.0.
 
-Done: everything above; 249 unit tests passing; smoke test passing on Linux.
+Done: everything above; 263 unit tests passing; smoke test passing on Linux.
 **macOS:** runs from source and packaged (Apple silicon, Dec 2026; the self-test passes in both). Not yet checked on a Mac:
 opening a downloaded copy past Gatekeeper, the notifications permission, start at sign-in.
 Mac builds are signed ad hoc (`mac.identity: "-"`), not with an Apple certificate. Don't remove it without a real one:

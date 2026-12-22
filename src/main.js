@@ -17,9 +17,9 @@ const {
   shell,
 } = require('electron');
 
-const { Scheduler, EYES_TOO, fmtMin, breakCopy } = require('./scheduler');
+const { Scheduler, PLACES, EYES_TOO, fmtMin, breakCopy } = require('./scheduler');
 const { movesFor, tipsFor } = require('./content');
-const { SettingsStore, DEFAULTS, normalize } = require('./settings');
+const { SettingsStore, DEFAULTS, SETUPS, normalize } = require('./settings');
 const { PACES, paceOf, applyPace } = require('./pace');
 const { HistoryStore, TodayStore, addDay, report } = require('./history');
 const { applyStartAtLogin } = require('./autostart');
@@ -619,6 +619,14 @@ ipcMain.on('popup:posture', (_e, posture) => {
   }
   afterAnswer();
 });
+/** "Where are you working today?" */
+ipcMain.on('popup:place', (_e, setup) => {
+  const r = currentReminder;
+  if (!r || r.kind !== 'place' || !store.data.places.includes(setup)) return;
+  recordResponse(r, 'done'); // answered first: switching mustn't close it a second time
+  switchSetup(setup);
+  afterAnswer();
+});
 ipcMain.on('popup:resize', (_e, height) => placePopup(Number(height) || 200));
 
 // --------------------------------------------------------------------- tray
@@ -656,7 +664,7 @@ const SETUP_LABELS = {
   sitStand: 'Sit-stand desk',
   sitOnly: 'Sitting desk',
   standOnly: 'Standing desk',
-  home: 'Home: sofa, bed or chair',
+  home: 'Sofa, bed or any chair',
 };
 const WORD = { sit: 'Sitting', stand: 'Standing', move: 'Moving', rest: 'Resting' };
 
@@ -716,7 +724,9 @@ function pushSettingsToWindow(saved) {
 
 function switchSetup(setup) {
   if (store.data.setup === setup) return;
-  const saved = store.save({ ...store.data, setup });
+  const { places } = store.data;
+  // One place: this is the new one. More: moving between them.
+  const saved = store.save({ ...store.data, setup, places: places.includes(setup) ? places : [setup] });
   keepInStep(() => scheduler.updateSettings(saved, new Date()));
   dropCyclePopups();
   pushSettingsToWindow(saved);
@@ -757,6 +767,26 @@ function drankWater() {
   }
   saveHistory(now, true);
   refreshTray();
+}
+
+/** Two places: one click to the other. More: choose among them. One: all setups, as it may have changed. */
+function placeItems() {
+  const { setup, places } = store.data;
+  if (places.length === 2) {
+    const other = places.find((p) => p !== setup);
+    return [{ label: `Switch to ${PLACES[other].toLowerCase()}`, click: () => switchSetup(other) }];
+  }
+  const one = places.length === 1;
+  const choice = (id) => ({ label: SETUP_LABELS[id], type: 'radio', checked: setup === id, click: () => switchSetup(id) });
+  return [
+    {
+      label: `Working at: ${SETUP_LABELS[setup]}`,
+      submenu: [
+        ...(one ? SETUPS : places).map(choice),
+        ...(one ? [{ type: 'separator' }, { label: 'More than one place…', click: () => openSettings('setup') }] : []),
+      ],
+    },
+  ];
 }
 
 function buildMenu() {
@@ -806,15 +836,7 @@ function buildMenu() {
           ],
         },
     { type: 'separator' },
-    {
-      label: `Working at: ${SETUP_LABELS[store.data.setup]}`,
-      submenu: Object.entries(SETUP_LABELS).map(([id, label]) => ({
-        label,
-        type: 'radio',
-        checked: store.data.setup === id,
-        click: () => switchSetup(id),
-      })),
-    },
+    ...placeItems(),
     { label: 'Settings…', click: () => openSettings() },
     { label: 'Show a test reminder', click: () => showReminder(sampleReminder('stand')) },
     {
@@ -1205,6 +1227,71 @@ async function selfTestTray(step) {
   });
 }
 
+/** Two places: the question at the start of the day, one click in the tray to switch, and unticking one in Settings. */
+async function selfTestPlaces(step, shots) {
+  const normal = store.data;
+  const use = (over) => {
+    const saved = store.save({ ...store.data, ...over });
+    scheduler.updateSettings(saved, new Date());
+    pushSettingsToWindow(saved);
+  };
+  const ask = async () => {
+    scheduler.reset(new Date(), true);
+    scheduler.state.placeDue = 'now';
+    tick();
+    await wait(700);
+    return popupWin.webContents.executeJavaScript(
+      `({ title: document.getElementById('title').textContent, buttons: [...document.querySelectorAll('#choices button')].map((b) => b.textContent + (b.className === 'primary' ? '*' : '')),
+        fits: document.getElementById('card').scrollWidth <= innerWidth && document.getElementById('card').scrollHeight <= innerHeight })`,
+    );
+  };
+  const press = async (place) => {
+    await popupWin.webContents.executeJavaScript(`document.querySelector('[data-choice="${place}"]').click(); true`);
+    await wait(300);
+  };
+  use({ setup: 'sitStand', places: ['sitStand', 'home'] });
+  const two = await ask();
+  await capture(popupWin, 'popup-place', shots);
+  await press('home');
+  step('places: the question at the start of the day', () => {
+    const want = { title: 'Where are you working today?', buttons: ['Sit-stand desk*', 'Sofa or chair'], fits: true };
+    if (JSON.stringify(two) !== JSON.stringify(want)) throw new Error(JSON.stringify(two));
+    if (store.data.setup !== 'home' || store.data.places.length !== 2 || !scheduler.isSingle()) throw new Error(`at ${store.data.setup}`);
+    if (popupWin.isVisible() || scheduler.askedKind()) throw new Error('still open');
+  });
+  clickMenu('Switch to sit-stand desk');
+  step('places: one click in the tray', () => {
+    if (store.data.setup !== 'sitStand' || !menuLabels().includes('Switch to sofa or chair')) throw new Error(`at ${store.data.setup}`);
+  });
+  await ask();
+  clickMenu('Switch to sofa or chair');
+  await wait(300);
+  step('places: the tray answers the question too', () => {
+    if (store.data.setup !== 'home' || popupWin.isVisible() || scheduler.askedKind()) throw new Error('still open');
+  });
+  const box = (place) => settingsWin.webContents.executeJavaScript(`(() => { document.querySelector('[name="place"][value="${place}"]').click();
+    return { hint: document.getElementById('placeHint').textContent, now: !document.getElementById('now').hidden }; })()`);
+  openSettings('setup');
+  await wait(300);
+  await capture(settingsWin, 'settings-places', shots);
+  const unticked = await box('home');
+  await waitUntil(() => store.data.places.length === 1);
+  const last = await box('sitStand');
+  await wait(600);
+  step('places: Settings', () => {
+    if (store.data.setup !== 'sitStand' || store.data.places.join() !== 'sitStand') throw new Error(JSON.stringify(store.data.places));
+    if (unticked.now || !last.hint) throw new Error(JSON.stringify({ unticked, last }));
+  });
+  use({ places: ['sitStand', 'sitOnly', 'standOnly', 'home'] });
+  const four = await ask();
+  await capture(popupWin, 'popup-place-four', shots);
+  await press('sitStand');
+  step('places: all four fit', () => {
+    if (four.buttons.length !== 4 || !four.fits || popupWin.isVisible()) throw new Error(JSON.stringify(four));
+  });
+  use(normal);
+}
+
 /** The first-run welcome, clicked through: every answer is saved, Settings (open behind it) follows, the sample shows. */
 async function selfTestWelcome(step, shots) {
   const normal = store.data;
@@ -1215,6 +1302,7 @@ async function selfTestWelcome(step, shots) {
   const look = () =>
     js(`return { step: document.querySelector('[data-step]:not([hidden])').dataset.step, next: document.getElementById('next').textContent,
       gentle: document.querySelector('[data-pace="gentle"]').textContent, where: document.getElementById('where').textContent,
+      waits: document.getElementById('next').disabled, now: !document.getElementById('now').hidden,
       icon: document.getElementById('trayIcon').naturalWidth, fits: document.documentElement.scrollHeight <= innerHeight };`);
   const next = async (change) => {
     await js(`${change} document.getElementById('next').click(); return true;`);
@@ -1222,8 +1310,15 @@ async function selfTestWelcome(step, shots) {
     return look();
   };
   const seen = [await look()];
+  await js(`document.querySelector('[name="place"][value="home"]').click(); return true;`);
+  const one = await look();
+  await js(`document.querySelector('[name="place"][value="standOnly"]').click(); document.querySelector('[name="setup"][value="standOnly"]').click(); return true;`);
+  const two = await look();
   await capture(welcomeWin, 'welcome-setup', shots);
-  seen.push(await next(`document.querySelector('[value="standOnly"]').click();`));
+  step('welcome: asks where you are now only with more than one place', () => {
+    if (!seen[0].waits || one.waits || one.now || two.waits || !two.now || !two.fits) throw new Error(JSON.stringify([seen[0], one, two]));
+  });
+  seen.push(await next(''));
   await capture(welcomeWin, 'welcome-hours', shots);
   seen.push(await next(`const el = document.getElementById('start'); el.value = '07:30'; el.dispatchEvent(new Event('change'));`));
   await capture(welcomeWin, 'welcome-pace', shots);
@@ -1234,8 +1329,8 @@ async function selfTestWelcome(step, shots) {
     if (seen[3].next !== 'Done' || !seen[3].where || seen[3].icon !== 32) throw new Error(JSON.stringify(seen[3]));
   });
   step('welcome: the answers are saved', () => {
-    const { setup, workHours } = store.data;
-    if (setup !== 'standOnly' || workHours.start !== '07:30' || paceOf(store.data) !== 'gentle') throw new Error(JSON.stringify({ setup, workHours }));
+    const { setup, places, workHours } = store.data;
+    if (setup !== 'standOnly' || places.join() !== 'standOnly,home' || workHours.start !== '07:30' || paceOf(store.data) !== 'gentle') throw new Error(JSON.stringify({ setup, places, workHours }));
     if (scheduler.posture() !== 'stand') throw new Error(`posture ${scheduler.posture()}`);
   });
   const behind = await settingsWin.webContents.executeJavaScript(`document.querySelector('[name="setup"]:checked').value + ' ' + document.querySelector('[data-path="workHours.start"]').value`);
@@ -1958,13 +2053,13 @@ function runSelfTest() {
       .then(() => capture(settingsWin, 'settings-bottom', shots))
       .then(() =>
         settingsWin.webContents.executeJavaScript(
-          `(() => { const r = document.querySelector('input[name="setup"][value="home"]'); r.checked = true; r.dispatchEvent(new Event('change')); window.scrollTo(0, 0); return true; })()`,
+          `(() => { document.querySelector('[name="place"][value="home"]').click(); document.querySelector('[name="setup"][value="home"]').click(); window.scrollTo(0, 0); return true; })()`,
         ),
       )
       .then(() => waitUntil(() => store.data.setup === 'home'))
       .then(() => {
         step('setup switch applies', () => {
-          if (store.data.setup !== 'home') throw new Error(`setup is ${store.data.setup}`);
+          if (store.data.setup !== 'home' || store.data.places.join() !== 'sitStand,home') throw new Error(`setup is ${store.data.setup} of ${store.data.places}`);
           if (!scheduler.isSingle() || scheduler.posture() !== 'sit') throw new Error('scheduler not on the home cycle');
           if (!buildMenu().items.some((i) => i.label === 'I just moved')) throw new Error('tray has no "I just moved"');
         });
@@ -1975,6 +2070,7 @@ function runSelfTest() {
       .then(() => selfTestPace(step, shots))
       .then(() => selfTestWelcome(step, shots))
       .then(() => selfTestTray(step))
+      .then(() => selfTestPlaces(step, shots))
       .then(() => selfTestUpdate(step, shots))
       .then(() => selfTestFullScreen(step, shots))
       .then(() => selfTestWater(step, shots))

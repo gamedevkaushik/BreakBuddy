@@ -28,24 +28,36 @@
   <main>
     <div class="panel" role="tabpanel" id="panel-setup" aria-labelledby="tab-setup" hidden>
       <section class="card">
-        <div class="head"><h2>Your setup</h2></div>
-        <p class="hint">Where do you usually work? This sets the movement cycle, the wording and which movements and tips you get.
-          You can switch any time from the tray menu (<b>Working at</b>); each setup keeps its own times.</p>
-        <div class="choices" role="radiogroup" aria-label="Your setup">
-          <label class="choice"><input type="radio" name="setup" value="sitStand" data-path="setup" />
+        <div class="head"><h2>Where you work</h2></div>
+        <p class="hint">Tick every place that applies. Each has its own movement cycle, wording, movements and tips, and keeps its own times.</p>
+        <div class="choices" role="group" aria-label="Where you work">
+          <label class="choice"><input type="checkbox" name="place" value="sitStand" />
             <span><b>Sit-stand desk</b><small>Alternate sitting and standing, with a short move in between.</small></span></label>
-          <label class="choice"><input type="radio" name="setup" value="sitOnly" data-path="setup" />
+          <label class="choice"><input type="checkbox" name="place" value="sitOnly" />
             <span><b>Sitting desk</b><small>Get up and move regularly to break up long sitting.</small></span></label>
-          <label class="choice"><input type="radio" name="setup" value="standOnly" data-path="setup" />
+          <label class="choice"><input type="checkbox" name="place" value="standOnly" />
             <span><b>Standing desk, no chair</b><small>Rest your legs regularly: sit, perch or walk, with leg-relief movements.</small></span></label>
-          <label class="choice"><input type="radio" name="setup" value="home" data-path="setup" />
-            <span><b>Home: sofa, bed or any chair</b><small>Get up often and change position, with movements and tips that counter slumping.</small></span></label>
+          <label class="choice"><input type="checkbox" name="place" value="home" />
+            <span><b>Sofa, bed or any chair</b><small>Get up often and change position, with movements and tips that counter slumping.</small></span></label>
+        </div>
+        <p class="hint" id="placeHint" aria-live="polite"></p>
+        <div id="now" hidden>
+          <h3>Where are you now?</h3>
+          <div class="chips" role="radiogroup" aria-label="Where are you now?">
+            <label class="choice"><input type="radio" name="setup" value="sitStand" data-path="setup" /> Sit-stand desk</label>
+            <label class="choice"><input type="radio" name="setup" value="sitOnly" data-path="setup" /> Sitting desk</label>
+            <label class="choice"><input type="radio" name="setup" value="standOnly" data-path="setup" /> Standing desk</label>
+            <label class="choice"><input type="radio" name="setup" value="home" data-path="setup" /> Sofa or chair</label>
+          </div>
+          <p class="hint">You can also switch from the tray menu. The movement cycle below is the one for this place.</p>
+          <label class="inline"><input type="checkbox" data-path="askPlace" /> Ask me at the start of each working day</label>
+          <p class="hint" id="askPlaceNote" hidden>The question is a small pop-up: it needs pop-ups switched on (Reminders tab).</p>
         </div>
       </section>
 
       <section class="card">
         <div class="head"><h2>How often</h2></div>
-        <p class="hint">Sets the times of movement breaks, eye breaks, long breaks and water together, in every setup.
+        <p class="hint">Sets the times of movement breaks, eye breaks, long breaks and water together, in every place you work.
           You can still change any of them yourself.</p>
         <div class="choices" role="radiogroup" aria-label="How often">
           <label class="choice"><input type="radio" name="pace" value="gentle" />

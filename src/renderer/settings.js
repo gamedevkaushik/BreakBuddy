@@ -16,10 +16,32 @@ function render() {
     else if (el.type === 'radio') el.checked = el.value === v;
     else el.value = v;
   }
+  renderPlaces();
   renderDays();
   renderMeals();
   renderIgnoredApps();
   renderHints();
+}
+
+/** The places you work are ticked; with more than one, where you are now is chosen below them. */
+function renderPlaces() {
+  for (const el of $$('[name="place"]')) el.checked = settings.places.includes(el.value);
+  for (const el of $$('[name="setup"]')) el.closest('label').hidden = !settings.places.includes(el.value);
+  $('#now').hidden = settings.places.length < 2;
+  $('#placeHint').textContent = '';
+}
+
+function changePlaces(el) {
+  const places = $$('[name="place"]:checked').map((p) => p.value);
+  if (!places.length) {
+    el.checked = true;
+    $('#placeHint').textContent = 'Tick the other place first, then untick this one.';
+    return;
+  }
+  settings.places = places;
+  if (!places.includes(settings.setup)) [settings.setup] = places; // not there any more
+  render();
+  queueSave();
 }
 
 function renderIgnoredApps() {
@@ -79,6 +101,7 @@ function renderHints() {
   const callPopups = (settings.setup === 'sitStand' && settings.calls.askPosture) || settings.calls.water;
   $('[data-test="call"]').hidden = !settings.calls.enabled || !callPopups;
   $('#askPosture').hidden = settings.setup !== 'sitStand';
+  $('#askPlaceNote').hidden = settings.reminders.style !== 'notification';
   $('[data-test="move"]').textContent = settings.setup === 'standOnly' ? 'Rest' : 'Move';
 
   const fs = settings.fullScreen;
@@ -513,6 +536,8 @@ function wire() {
     });
     if (el.type === 'number') el.addEventListener('blur', () => (el.value = getPath(settings, el.dataset.path)));
   }
+
+  for (const el of $$('[name="place"]')) el.addEventListener('change', () => changePlaces(el));
 
   $('#addMeal').addEventListener('click', () => {
     settings.meals.push({ time: '12:00', label: 'Meal' });

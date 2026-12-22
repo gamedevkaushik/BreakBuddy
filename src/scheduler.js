@@ -18,6 +18,10 @@ const CYCLE_KINDS = ['stand', 'move', 'rest'];
 const BIG_BREAKS = ['long', 'meal'];
 /** The tiny pop-ups in a call at a sit-stand desk: "Time to sit?" and "Sitting or standing?" ("Time to stand?" is 'stand'). */
 const CALL_ASKS = ['sit', 'posture'];
+/** Short names of the places to work, for the tray and the question at the start of the day. */
+const PLACES = { sitStand: 'Sit-stand desk', sitOnly: 'Sitting desk', standOnly: 'Standing desk', home: 'Sofa or chair' };
+/** "Where are you working today?" stays this long without an answer, then the last place counts. */
+const ASK_PLACE_SEC = 300;
 /** The line an eye break becomes when it joins a stand / move / rest reminder. */
 const EYES_TOO = 'Eyes too: look about 6 m (20 ft) away for 20 seconds.';
 
@@ -116,6 +120,9 @@ class Scheduler {
       offHours: false,
       awaySince: null,
       snoozed: [],
+      // "Where are you working today?": 'now' (asked as soon as they're at the computer), 'back' (a day that began at midnight,
+      // perhaps in the middle of work: once they come back from time away) or null.
+      placeDue: null,
       shiftId: 0,
       shiftKey: null,
       mealsShown: new Set(),
@@ -156,6 +163,10 @@ class Scheduler {
   /** What the user did with a reminder on screen: done | snoozed | kept | skipped | auto. "Try one" samples don't count. */
   recordResponse(reminder, outcome, now = new Date()) {
     if (!reminder || reminder.test || !OUTCOMES.includes(outcome)) return false;
+    if (reminder.kind === 'place') {
+      if (this.askedKind() === 'place') this.state.asked = null; // no answer: the last place counts
+      return false; // about the app, not a break: not in the history
+    }
     const r = this.state.stats.responses[reminder.kind];
     if (!r) return false;
     r[outcome] += 1;
@@ -200,7 +211,7 @@ class Scheduler {
   shown(reminder, now = new Date()) {
     const st = this.state;
     const a = st.asked;
-    if (!a || reminder.test || reminder.kind !== a.kind || a.kind === 'stand' || CALL_ASKS.includes(a.kind) || a.shownAt) return;
+    if (!a || reminder.test || reminder.kind !== a.kind || a.kind === 'stand' || a.kind === 'place' || CALL_ASKS.includes(a.kind) || a.shownAt) return;
     a.before = { phase: st.phase, phaseStart: st.phaseStart, phaseDue: st.phaseDue, autoFrom: st.autoFrom };
     if (CYCLE_KINDS.includes(a.kind)) {
       const from = this.cycleFrom(a.kind);
@@ -282,6 +293,7 @@ class Scheduler {
     }
     if (a.mealKey) st.mealsShown.delete(a.mealKey);
     if (a.kind === 'posture' && st.call) st.call.askPosture = true;
+    if (a.kind === 'place') st.placeDue = 'now';
     st.asked = null; // still due, so it's asked again
   }
 
@@ -387,6 +399,7 @@ class Scheduler {
       st.snoozed = Array.isArray(s.snoozed)
         ? s.snoozed.filter((x) => x && x.reminder && date(x.due, null)).map((x) => ({ due: date(x.due), reminder: x.reminder }))
         : [];
+      st.placeDue = s.asked && s.asked.kind === 'place' ? 'now' : ['now', 'back'].includes(s.placeDue) ? s.placeDue : null;
       st.shiftId = Number.isInteger(s.shiftId) ? s.shiftId : 0;
       st.shiftKey = typeof s.shiftKey === 'string' ? s.shiftKey : null;
       st.mealsShown = new Set(Array.isArray(s.mealsShown) ? s.mealsShown.filter((m) => typeof m === 'string') : []);
@@ -442,6 +455,8 @@ class Scheduler {
       st.autoFrom = null;
       this.dropSnoozedCycle();
     }
+    if (prev.setup !== settings.setup) st.placeDue = null; // they just said where they are
+    if (this.askedKind() === 'place' && !this.asksPlace()) st.asked = null;
     if (st.call && !this.asksInCall()) {
       // Pop-ups in calls switched off (or another setup) with one open: it goes, and the usual posture counts.
       st.call.askPosture = false;
@@ -532,6 +547,27 @@ class Scheduler {
     st.stats = Scheduler.emptyStats();
     st.lastWater = now;
     if (resetTimers) this.reset(now, true);
+    st.placeDue = resetTimers ? 'now' : 'back';
+  }
+
+  /** Someone who works in more than one place is asked which, at the start of the working day. */
+  asksPlace() {
+    const { places, askPlace } = this.settings;
+    return askPlace && places.length > 1 && this.asksOnScreen('place');
+  }
+
+  /** The question: a tiny pop-up with a button per place, the last one highlighted. */
+  placeCard() {
+    const { places, setup } = this.settings;
+    return {
+      kind: 'place',
+      title: 'Where are you working today?',
+      lines: [],
+      mini: true,
+      sticky: false,
+      closeSec: ASK_PLACE_SEC,
+      choices: places.map((p) => ({ label: PLACES[p], place: p, primary: p === setup })),
+    };
   }
 
   pause(until, now = new Date()) {
@@ -782,6 +818,7 @@ class Scheduler {
       if (st.asked) this.holdMeals(now);
       return { reminders: out, mode: 'away' };
     }
+    if (st.placeDue === 'back' && (st.awaySince || gapMin >= cfg.idle.resetMin)) st.placeDue = 'now';
     if (st.awaySince) {
       const away = (now - st.awaySince) / MIN;
       st.awaySince = null;
@@ -796,6 +833,15 @@ class Scheduler {
     if (st.asked) {
       this.holdMeals(now);
       return { reminders: out, mode: 'active' };
+    }
+
+    // The start of the working day, for someone who works in more than one place.
+    if (st.placeDue === 'now') {
+      st.placeDue = null;
+      if (this.asksPlace()) {
+        this.ask('place');
+        return { reminders: [this.placeCard()], mode: 'active' };
+      }
     }
 
     // Snoozed reminders come back first.
@@ -1332,6 +1378,7 @@ class Scheduler {
     if (this.onBreak()) return [`On a break for ${fmtMin(Math.floor((now - st.asked.shownAt) / MIN))}: click Done when you're back`];
     const lines = this.upcoming(now).map((u) => `${u.label} in ${fmtMin((u.due - now) / MIN)}`);
     if (cfg.sitStand.enabled && this.askedKind() === 'stand') lines.unshift('Time to stand: click Done once you do');
+    if (this.askedKind() === 'place') lines.unshift('Where are you working today? See the small pop-up');
     if (cfg.water.enabled) lines.push(this.waterStatus(now));
     return lines;
   }
@@ -1382,4 +1429,4 @@ class Scheduler {
   }
 }
 
-module.exports = { Scheduler, CALL_MAX_MIN, BREAK_MAX_MIN, EYES_TOO, isWorkingTime, shiftDayKey, fmtMin, parseHM, breakCopy };
+module.exports = { Scheduler, PLACES, CALL_MAX_MIN, BREAK_MAX_MIN, EYES_TOO, isWorkingTime, shiftDayKey, fmtMin, parseHM, breakCopy };

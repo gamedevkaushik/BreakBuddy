@@ -23,6 +23,7 @@ let hours = null; // working hours as shown, saved with Next
 let step = 0;
 
 const checked = (name) => $(`input[name="${name}"]:checked`);
+const placesTicked = () => $$('input[name="place"]:checked').map((el) => el.value);
 
 /** Change the settings as they are now: Settings or the tray may have changed them while this window is open. */
 async function save(change) {
@@ -31,17 +32,35 @@ async function save(change) {
 }
 
 const SAVE = {
-  setup: () => save((s) => void (s.setup = checked('setup').value)),
+  setup: () => save((s) => void Object.assign(s, { places: placesTicked(), setup: checked('setup').value })),
   hours: () => save((s) => void (s.workHours = hours)),
   pace: () => save((s) => window.bb.applyPace(s, checked('pace').value)),
 };
+
+/** With more than one place ticked, ask where they are now. */
+function renderPlaces() {
+  const places = placesTicked();
+  for (const el of $$('input[name="setup"]')) {
+    el.closest('label').hidden = !places.includes(el.value);
+    if (!places.includes(el.value)) el.checked = false;
+  }
+  if (places.length && !checked('setup')) $(`input[name="setup"][value="${places[0]}"]`).checked = true;
+  $('#now').hidden = places.length < 2;
+  renderNext();
+}
+
+/** Next waits for an answer to the question. */
+function renderNext() {
+  const missing = { setup: () => !placesTicked().length, hours: () => hours.enabled && !hours.days.length }[STEPS[step]];
+  $('#next').disabled = Boolean(missing && missing());
+}
 
 function renderHours() {
   const noDays = hours.enabled && !hours.days.length;
   $('#hours').classList.toggle('off', !hours.enabled);
   $('#anytime').checked = !hours.enabled;
   $('#hoursHint').textContent = !hours.enabled ? '' : noDays ? 'Choose at least one day.' : describeShift(hours);
-  $('#next').disabled = STEPS[step] === 'hours' && noDays;
+  renderNext();
 }
 
 function show(n) {
@@ -57,7 +76,7 @@ function show(n) {
   if (name === 'pace') for (const el of $$('[data-pace]')) el.textContent = PACE_NOTE[el.dataset.pace] + describeTimes(settings, (p) => paces[el.dataset.pace][p]);
   renderHours();
   window.scrollTo(0, 0);
-  (checked(name) || $(`[data-step="${name}"] h2`)).focus();
+  (checked(name === 'setup' ? 'place' : name) || $(`[data-step="${name}"] h2`)).focus();
 }
 
 function wire() {
@@ -73,10 +92,11 @@ function wire() {
     try {
       await SAVE[name]();
     } finally {
-      $('#next').disabled = false;
+      renderNext();
     }
     show(step + 1);
   });
+  for (const el of $$('input[name="place"]')) el.addEventListener('change', renderPlaces);
   $('#back').addEventListener('click', () => show(step - 1));
   $('#skip').addEventListener('click', () => show(STEPS.length - 1));
   $('#all').addEventListener('click', async () => {
@@ -105,7 +125,6 @@ function wire() {
   settings = data.settings;
   paces = data.paces;
   hours = { ...settings.workHours };
-  $(`input[name="setup"][value="${settings.setup}"]`).checked = true;
   const pace = await window.bb.paceOf(settings);
   ($(`input[name="pace"][value="${pace}"]`) || $('input[name="pace"][value="balanced"]')).checked = true;
   $('#start').value = hours.start;

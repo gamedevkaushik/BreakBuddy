@@ -19,17 +19,27 @@
   <form id="form">
     <main>
       <section data-step="setup">
-        <h2 tabindex="-1">Where do you usually work?</h2>
-        <p class="hint">Your reminders and movements are matched to it.</p>
-        <div class="choices" role="radiogroup" aria-label="Where do you usually work?">
-          <label class="choice"><input type="radio" name="setup" value="sitStand" />
+        <h2 tabindex="-1">Where do you work?</h2>
+        <p class="hint">Tick every place that applies. Your reminders and movements are matched to it.</p>
+        <div class="choices" role="group" aria-label="Where do you work?">
+          <label class="choice"><input type="checkbox" name="place" value="sitStand" />
             <span><b>Sit-stand desk</b><small>Alternate sitting and standing, with a short move in between.</small></span></label>
-          <label class="choice"><input type="radio" name="setup" value="sitOnly" />
+          <label class="choice"><input type="checkbox" name="place" value="sitOnly" />
             <span><b>Sitting desk</b><small>Get up and move regularly to break up long sitting.</small></span></label>
-          <label class="choice"><input type="radio" name="setup" value="standOnly" />
+          <label class="choice"><input type="checkbox" name="place" value="standOnly" />
             <span><b>Standing desk, no chair</b><small>Rest your legs regularly: sit, perch or walk.</small></span></label>
-          <label class="choice"><input type="radio" name="setup" value="home" />
-            <span><b>Home: sofa, bed or any chair</b><small>Get up often and change position.</small></span></label>
+          <label class="choice"><input type="checkbox" name="place" value="home" />
+            <span><b>Sofa, bed or any chair</b><small>Get up often and change position.</small></span></label>
+        </div>
+        <div id="now" hidden>
+          <h3>Where are you now?</h3>
+          <div class="chips" role="radiogroup" aria-label="Where are you now?">
+            <label class="choice"><input type="radio" name="setup" value="sitStand" /> Sit-stand desk</label>
+            <label class="choice"><input type="radio" name="setup" value="sitOnly" /> Sitting desk</label>
+            <label class="choice"><input type="radio" name="setup" value="standOnly" /> Standing desk</label>
+            <label class="choice"><input type="radio" name="setup" value="home" /> Sofa or chair</label>
+          </div>
+          <p class="hint">BreakBuddy asks this at the start of each working day, and you can switch from its menu.</p>
         </div>
       </section>
 

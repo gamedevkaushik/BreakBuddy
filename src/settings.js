@@ -6,8 +6,11 @@ const path = require('path');
 const DEFAULTS = Object.freeze({
   version: 1,
   firstRunDone: false,
-  // Where the user works: sitStand (sit-stand desk), sitOnly, standOnly, home (sofa, bed, any chair).
+  // Where the user is working now: sitStand (sit-stand desk), sitOnly, standOnly, home (sofa, bed, any chair).
   setup: 'sitStand',
+  // Every place they work (always includes `setup`). With more than one, askPlace asks which at the start of the working day.
+  places: ['sitStand'],
+  askPlace: true,
   workHours: { enabled: true, days: [1, 2, 3, 4, 5], start: '09:00', end: '18:00' },
   sitStand: { enabled: true, sitMin: 20, standMin: 8, moveMin: 2, continueMin: 10, graceMin: 5, maxSitMin: 60, maxStandMin: 45 },
   // Cycle for the single-posture setups: work posture for workMin, then a break of breakMin.
@@ -93,6 +96,8 @@ function normalize(input) {
         .map((m) => ({ time: m.time, label: String(m.label || 'Meal').slice(0, 40) }))
     : clone(d.meals);
 
+  const setup = SETUPS.includes(i.setup) ? i.setup : d.setup;
+
   const style = ['popup', 'notification', 'both'].includes(g('reminders').style)
     ? g('reminders').style
     : d.reminders.style;
@@ -126,7 +131,9 @@ function normalize(input) {
   return {
     version: 1,
     firstRunDone: bool(i.firstRunDone, false),
-    setup: SETUPS.includes(i.setup) ? i.setup : d.setup,
+    setup,
+    places: SETUPS.filter((p) => p === setup || (Array.isArray(i.places) && i.places.includes(p))),
+    askPlace: bool(i.askPlace, d.askPlace),
     workHours: {
       enabled: bool(wh.enabled, d.workHours.enabled),
       days,

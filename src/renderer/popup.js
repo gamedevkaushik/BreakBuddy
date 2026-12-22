@@ -63,7 +63,7 @@ function show({ reminder, sound, elapsedSec = 0 }) {
   $('choices').hidden = !mini;
   $('info').hidden = !mini || !reminder.lines.length;
   if (mini) {
-    // In a call: one line and two buttons, no timer and no sound.
+    // In a call, or the question at the start of the day: one line and a few buttons, no timer and no sound.
     $('title').textContent = reminder.title;
     $('info').textContent = reminder.lines[0] || '';
     $('timer').hidden = true;
@@ -71,19 +71,20 @@ function show({ reminder, sound, elapsedSec = 0 }) {
       ...reminder.choices.map((c, i) => {
         const b = document.createElement('button');
         b.type = 'button';
-        b.className = i ? 'ghost' : 'primary';
+        b.className = (c.place ? c.primary : !i) ? 'primary' : 'ghost';
         b.textContent = c.label;
-        b.dataset.choice = c.posture || c.action;
+        b.dataset.choice = c.posture || c.place || c.action;
         b.addEventListener('click', () => {
           clearTimers();
           if (c.posture) window.bb.posture(c.posture);
+          else if (c.place) window.bb.place(c.place);
           else if (c.action === 'done') window.bb.done();
           else window.bb.snooze(c.minutes);
         });
         return b;
       }),
     );
-    if (!reminder.sticky) autoClose = setTimeout(() => window.bb.done('auto'), 60000);
+    if (!reminder.sticky) autoClose = setTimeout(() => window.bb.done('auto'), (reminder.closeSec || 60) * 1000);
     requestAnimationFrame(fit);
     return;
   }

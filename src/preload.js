@@ -33,5 +33,6 @@ contextBridge.exposeInMainWorld('bb', {
   snooze: (minutes) => ipcRenderer.send('popup:snooze', minutes),
   keepGoing: () => ipcRenderer.send('popup:keep'),
   posture: (p) => ipcRenderer.send('popup:posture', p === 'stand' ? 'stand' : 'sit'), // the tiny pop-up in a call
+  place: (setup) => ipcRenderer.send('popup:place', String(setup)), // "Where are you working today?"
   resize: (height) => ipcRenderer.send('popup:resize', height),
 });
