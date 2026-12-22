@@ -18,7 +18,7 @@ const HELPERS = {
   darwin: {
     src: path.join(ROOT, 'native', 'mac', 'mic-in-use.c'),
     out: path.join(BIN, 'mic-in-use'),
-    build: (src, out) => ['clang', ['-O2', '-arch', 'arm64', '-arch', 'x86_64', '-mmacosx-version-min=12.0', '-framework', 'CoreAudio', '-framework', 'CoreMediaIO', '-o', out, src]],
+    build: (src, out) => ['clang', ['-O2', '-arch', 'arm64', '-arch', 'x86_64', '-mmacosx-version-min=13.0', '-framework', 'CoreAudio', '-framework', 'CoreMediaIO', '-o', out, src]],
     help: 'Install the Xcode command line tools: xcode-select --install',
   },
   win32: {

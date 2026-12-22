@@ -18,6 +18,12 @@ const GROUP = { stand: 'cycle', move: 'cycle', rest: 'cycle', eyes: 'eyes', long
 /** Longest timer a "Try one" sample may lock the screen for. */
 const TEST_MAX_SEC = 15;
 
+/** A full-screen break is announced this long before it starts (fullScreen.headsUp). */
+const HEADS_UP_SEC = 30;
+
+/** The delay offered then. */
+const HEADS_UP_DELAY_MIN = 5;
+
 /** Hold the emergency exit this long to skip a break. */
 const EMERGENCY_HOLD_MS = 3000;
 
@@ -41,6 +47,22 @@ const LABEL = {
   water: 'Water',
   wrap: 'End of day',
 };
+
+/** The small pop-up before a full-screen break; until (ms) is when the break starts. */
+function headsUpCard(reminder, pres, until) {
+  return {
+    kind: reminder.kind,
+    mini: true,
+    sticky: true,
+    title: pres.label,
+    lines: [],
+    until,
+    choices: [
+      { action: 'start', label: 'Start now' },
+      ...(pres.headsUpDelay ? [{ action: 'snooze', label: `In ${HEADS_UP_DELAY_MIN} min`, minutes: HEADS_UP_DELAY_MIN }] : []),
+    ],
+  };
+}
 
 function presentation(reminder, settings) {
   // The tiny pop-ups in a call: never full screen, no system notification.
@@ -77,9 +99,12 @@ function presentation(reminder, settings) {
     showSnooze,
     showKeep: showSnooze && Boolean(reminder.keepGoing),
     emergency: !showDone, // a way out whenever Done is hidden
+    // Samples start at once. Without early exits (or locked) the break can be delayed only once, or it never has to come.
+    headsUpSec: fs.headsUp && !reminder.test ? HEADS_UP_SEC : 0,
+    headsUpDelay: showSnooze || !reminder.snoozed,
     label: LABEL[reminder.kind] || 'Break',
     why: WHY[reminder.kind] || '',
   };
 }
 
-module.exports = { GROUP, TEST_MAX_SEC, EMERGENCY_HOLD_MS, presentation };
+module.exports = { GROUP, TEST_MAX_SEC, EMERGENCY_HOLD_MS, HEADS_UP_SEC, presentation, headsUpCard };

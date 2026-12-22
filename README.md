@@ -3,6 +3,13 @@
 Break reminders for long desk days, with first-class support for sit-stand desks.
 Runs quietly in the system tray (menu bar on macOS) on **Windows, macOS and Linux**.
 
+![A reminder comes up in the corner of the screen, shows a stretch, and goes when you click Done](docs/images/reminder.gif)
+
+| | |
+| --- | --- |
+| ![Settings: where you work](docs/images/settings.png) | ![Settings: the movements, each with a picture](docs/images/movements.png) |
+| ![History: a month of sitting, standing, calls and breaks](docs/images/history.png) | ![A full-screen break with its timer and the movement to do](docs/images/full-screen.png) |
+
 - **Made for where you work**: pick your place and the cycle, wording, movements and tips follow:
   - **Sit-stand desk**: sit, stand, move (default 20 / 8 / 2 minutes)
   - **Sitting desk**: stand up and move for 3 minutes after every 30 minutes of sitting
@@ -10,7 +17,8 @@ Runs quietly in the system tray (menu bar on macOS) on **Windows, macOS and Linu
   - **Sofa, bed or any chair**: get up and move every 25 minutes, with movements and tips that counter slumping
 - **More than one place?** Tick them all. BreakBuddy asks where you are at the start of the working day (you can turn that off), and
   the tray menu switches with one click. Each place keeps its own times
-- **29 short movements**: neck, shoulders, back, chest, hips, legs, feet, wrists, eyes and walking, each matched to the setups it suits
+- **29 short movements**: neck, shoulders, back, chest, hips, legs, feet, wrists, eyes and walking, each with a small moving picture and matched to the setups it
+  suits. Switch off the ones you don't want, and add your own (from a physiotherapist, say): Settings → Breaks → *Movements*
 - **Keep going or correct it**: comfortable? *Keep sitting* / *Keep standing* adds 10 minutes (up to a limit you set). Didn't switch when reminded? Pick *Sitting* or *Standing* in the tray menu and the next reminder is based on when you really changed position
 - **Gentle, Balanced or Frequent**: one choice (Settings → Setup → *How often*) sets how often every reminder comes, so you don't have to
   tune each time. Change any time yourself and it becomes *Your own times*
@@ -36,9 +44,13 @@ Runs quietly in the system tray (menu bar on macOS) on **Windows, macOS and Linu
 - **Knows when you step away**: no keyboard/mouse activity, a locked screen or sleep counts as a break and the timers restart
 - **Counts what you really do**: a break lasts until you click Done, even if you take 25 minutes instead of 15, and
   you're only counted as standing once you say so. One reminder at a time: the next waits until you answer (with system notifications alone, the timers go on by themselves)
-- **Pop-up reminders** with a countdown, Done and Snooze (they still show in Do Not Disturb), or system notifications, or both
+- **Pop-up reminders** with a countdown, Done and Snooze (they still show in Do Not Disturb), or system notifications, or both.
+  They open on the screen you're using, or always on the main one
+- **Snooze for 5, 10, 15 or 30 minutes**: the arrow beside *Snooze* has them all, and Settings → Reminders sets the usual one
+- **Keyboard shortcuts** (optional, off by default) to pause, and to answer or snooze the reminder on screen from any app
 - **Full-screen breaks** (optional, off by default): movement and long breaks can take over every display, with the
-  timer, the movement to do and why it helps. *Cover the screen* stays on top until you respond (Done and Snooze can be
+  timer, the movement to do and why it helps. A small pop-up tells you 30 seconds before, so you can finish your sentence,
+  start right away or take it 5 minutes later. *Cover the screen* stays on top until you respond (Done and Snooze can be
   hidden so you wait for the timer); *Lock until the timer ends* also comes back if you switch away. There's always an
   emergency exit: hold *Emergency? Hold to skip* (or Esc) for 3 seconds
 - **Pause** for 30 min / 1 h / 2 h / the rest of the session from the tray menu
@@ -57,8 +69,8 @@ Runs quietly in the system tray (menu bar on macOS) on **Windows, macOS and Linu
 
 All of it is configurable in the **Settings** window (tray icon → Settings…), in six tabs:
 **Setup** (your desk, how often, and the movement cycle), **Schedule** (working hours, stepping away, end of day),
-**Breaks** (eyes, long breaks, meals, water), **Reminders** (pop-up, notification or full screen, chime, calls and meetings), **History** (week and
-month reports) and **General** (start at sign-in, updates, how long to keep history).
+**Breaks** (eyes, long breaks, movements, meals, water), **Reminders** (pop-up, notification or full screen, snooze, chime, calls and meetings), **History** (week and
+month reports) and **General** (start at sign-in, keyboard shortcuts, updates, how long to keep history).
 
 ## Install
 
@@ -67,7 +79,7 @@ Download the installer for your system from the [Releases](../../releases) page.
 | System | File | Notes |
 | --- | --- | --- |
 | Windows 10/11 | `BreakBuddy-Setup-x.y.z-x64.exe` (or `-arm64`) | Unsigned builds: on the SmartScreen warning click **More info → Run anyway**. |
-| macOS 12+ | `BreakBuddy-x.y.z-arm64.dmg` (Apple silicon) or `-x64.dmg` (Intel) | Unsigned builds: open it once with right-click → **Open**, or allow it in System Settings → Privacy & Security. |
+| macOS 13+ | `BreakBuddy-x.y.z-arm64.dmg` (Apple silicon) or `-x64.dmg` (Intel) | Unsigned builds: open it once with right-click → **Open**, or allow it in System Settings → Privacy & Security. |
 | Linux | `BreakBuddy-x.y.z-x86_64.AppImage` or `.deb` | AppImage: `chmod +x` and run. On GNOME, tray icons need the *AppIndicator* extension. |
 
 The first time it starts, BreakBuddy asks three things: where you work, your working hours, and how often to remind you. It then
@@ -90,15 +102,15 @@ Click (Windows/Linux) or open (macOS) the tray icon to see what's coming next an
 
 ## Development
 
-Requires Node.js 22 or 24. Node 26 doesn't work yet: Electron's installer fails to unpack it
-(`Electron failed to install correctly` on `npm start`). If npm says it skipped Electron's install script,
-run `npm install-scripts approve electron` and then `npm install` again.
+Requires Node.js 22 or newer. Electron downloads itself the first time you run `npm start`.
 
 ```bash
 npm install
 npm start          # run the app
 npm test           # unit tests for the scheduler and settings
 npm run icons      # regenerate icons (needs Python + Pillow)
+npm run moves      # redraw the movements' pictures
+npm run screenshots # retake this page's pictures (on a Mac)
 npm run dist       # build installers for the current OS into dist/
 ```
 
@@ -106,6 +118,8 @@ Code layout:
 
 - `src/scheduler.js`: all reminder timing logic, pure and unit-tested
 - `src/settings.js`: settings defaults, validation and storage (`settings.json` in the app's user-data folder)
+- `src/content.js`: the movements and tips, and which comes next; their pictures are in `assets/moves`
+- `src/shortcuts.js`: keyboard shortcuts: the default keys and which are allowed
 - `src/pace.js`: the *How often* choices (Gentle, Balanced, Frequent) and the times they set, unit-tested
 - `src/history.js`: daily history (`history.json`) and today's saved state (`today.json`), next to `settings.json`
 - `src/presentation.js`: how each reminder is shown (pop-up, notification, full screen; which buttons), unit-tested

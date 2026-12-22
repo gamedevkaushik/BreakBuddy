@@ -50,7 +50,7 @@ main { padding: 14px 24px 90px; max-width: 760px; }
 .panel { display: grid; gap: 12px; }
 .status { color: var(--muted); font-size: 13px; }
 .muted { color: var(--muted); }
-#earlyExits.off { opacity: 0.45; pointer-events: none; }
+#earlyExits.off, #popupOptions.off { opacity: 0.45; pointer-events: none; }
 .status.ok { color: var(--accent); }
 .status.err { color: #e5534b; }
 .card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 14px 16px; }
@@ -97,6 +97,25 @@ input:focus-visible, select:focus-visible, button:focus-visible { outline: 2px s
 .inline input { accent-color: var(--accent); }
 .dep .inline { margin-right: 16px; }
 .tests { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; margin-top: 10px; color: var(--muted); }
+
+.own-moves { display: grid; gap: 6px; }
+.own-moves:not(:empty) { margin-bottom: 8px; }
+.own-moves .meal span:first-child { flex: 1; overflow-wrap: anywhere; }
+.own-moves .meal .muted { font-size: 12.5px; }
+.add-move { margin: 0; gap: 8px; }
+.add-move input { flex: 1; min-width: 220px; }
+#moveHint:empty { display: none; }
+details summary { cursor: pointer; color: var(--muted); font-size: 13px; margin-top: 4px; }
+.move-list { display: grid; grid-template-columns: repeat(auto-fill, minmax(290px, 1fr)); gap: 6px 14px; }
+.move-list label { align-items: center; gap: 10px; font-size: 13px; line-height: 1.35; }
+.move-list input { accent-color: var(--accent); flex: none; }
+.move-list img { width: 52px; height: 52px; padding: 4px; flex: none; border-radius: 8px; background: #1f2430; border: 1px solid var(--line); }
+.move-list label:has(input:not(:checked)) { opacity: 0.55; }
+.keys { display: grid; gap: 8px; }
+.keys label { display: grid; grid-template-columns: 230px 170px 1fr; gap: 10px; }
+.keys input { width: 100%; cursor: pointer; text-align: center; }
+.keys input:focus { border-color: var(--accent); }
+.keys small { color: #e5534b; font-size: 12.5px; }
 
 button { font: inherit; border-radius: 6px; padding: 6px 14px; cursor: pointer; border: 1px solid transparent; }
 .primary { background: var(--accent); color: var(--accent-fg); font-weight: 600; }
@@ -145,7 +164,6 @@ button { font: inherit; border-radius: 6px; padding: 6px 14px; cursor: pointer; 
 .tip { position: absolute; z-index: 2; pointer-events: none; background: var(--bg); border: 1px solid var(--line); border-radius: 6px;
   padding: 6px 9px; font-size: 12px; line-height: 1.45; box-shadow: 0 2px 8px rgb(0 0 0 / 0.18); white-space: nowrap; }
 .daytable { margin-top: 8px; font-size: 13px; }
-.daytable summary { cursor: pointer; color: var(--muted); }
 table { border-collapse: collapse; width: 100%; font-size: 13px; margin-top: 6px; }
 th, td { text-align: left; padding: 5px 6px; border-bottom: 1px solid var(--line); font-weight: normal; }
 thead th { color: var(--muted); font-size: 12px; }

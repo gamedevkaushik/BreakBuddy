@@ -13,7 +13,10 @@
       <h1 id="title">Time to stand</h1>
       <span id="info" class="mini-info" hidden></span>
     </header>
-    <ul id="lines"></ul>
+    <div id="body" class="body">
+      <ul id="lines"></ul>
+      <img id="pic" class="pic" alt="" hidden />
+    </div>
     <div id="timer" class="timer" hidden>
       <div class="bar"><div id="fill" class="fill"></div></div>
       <span id="left" class="left">0:20</span>
@@ -21,10 +24,12 @@
     <div id="choices" class="choices" hidden></div>
     <footer id="buttons">
       <button id="keep" class="ghost" type="button" hidden>Keep going</button>
-      <button id="snooze" class="ghost" type="button">Snooze 5 min</button>
+      <span class="split"><button id="snooze" class="ghost" type="button">Snooze 5 min</button><button id="more" class="ghost" type="button" aria-label="Snooze for longer" aria-expanded="false" aria-controls="snoozeRow">&#9662;</button></span>
       <button id="done" class="primary" type="button">Done</button>
     </footer>
+    <div id="snoozeRow" class="snooze-row" hidden></div>
   </main>
+  <script src="reminder.js"></script>
   <script src="popup.js"></script>
 </body>
 </html>

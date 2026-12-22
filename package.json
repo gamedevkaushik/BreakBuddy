@@ -1,13 +1,13 @@
 {
   "name": "breakbuddy",
   "productName": "BreakBuddy",
-  "version": "0.4.5",
+  "version": "0.4.6",
   "description": "Break reminders for long desk days: sit-stand cycles, 20-20-20 eye breaks, long breaks and meals.",
   "main": "src/main.js",
   "author": "BreakBuddy contributors",
   "license": "MIT",
   "engines": {
-    "node": ">=22 <26"
+    "node": ">=22"
   },
   "homepage": "https://github.com/gamedevkaushik/BreakBuddy",
   "repository": { "type": "git", "url": "https://github.com/gamedevkaushik/BreakBuddy.git" },
@@ -17,14 +17,16 @@
     "start": "electron .",
     "test": "node --test test/*.test.js",
     "icons": "python3 scripts/make_icons.py",
+    "moves": "node scripts/make_moves.js",
+    "screenshots": "electron scripts/make_screenshots.js",
     "dist": "electron-builder",
     "dist:win": "electron-builder --win",
     "dist:mac": "electron-builder --mac",
     "dist:linux": "electron-builder --linux"
   },
   "devDependencies": {
-    "electron": "^39.0.0",
-    "electron-builder": "^26.0.0"
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0"
   },
   "build": {
     "appId": "io.github.breakbuddy",

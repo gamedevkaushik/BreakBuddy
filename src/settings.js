@@ -2,6 +2,8 @@
 
 const fs = require('fs');
 const path = require('path');
+const { MOVES } = require('./content');
+const { ACTIONS, defaultKeys, validKeys } = require('./shortcuts');
 
 const DEFAULTS = Object.freeze({
   version: 1,
@@ -31,15 +33,21 @@ const DEFAULTS = Object.freeze({
   calls: { enabled: true, askPosture: true, water: true, ignoreApps: [] },
   idle: { resetMin: 5, longBreakMin: 10 },
   workdayNudge: { enabled: true, hours: 9 },
-  reminders: { style: 'popup', sound: true },
-  // Opt-in full-screen breaks. mode: 'cover' (stays on top until you respond) or 'lock' (until the timer ends).
+  // screen: where the pop-up shows, 'active' (the display with the mouse) or 'main'. snoozeMin: the Snooze button.
+  reminders: { style: 'popup', sound: true, screen: 'active', snoozeMin: 5 },
+  // Movements (content.js): yours ({ text, place: 'all' or a setup }), and the ids of built-in ones you don't want.
+  moves: { own: [], hidden: [] },
+  // Opt-in full-screen breaks. headsUp: a small pop-up 30 s before one, to finish what you're doing or delay it. mode: 'cover' (stays on top until you respond) or 'lock' (until the timer ends).
   fullScreen: {
     enabled: false,
     mode: 'cover',
     kinds: { cycle: true, eyes: false, long: true, meal: false },
     showDone: true,
     showSnooze: true,
+    headsUp: true,
   },
+  // Keyboard shortcuts that work in every app (shortcuts.js); '' = none.
+  shortcuts: { enabled: false, ...defaultKeys() },
   startAtLogin: true,
   // macOS only: the time to the next reminder beside the menu bar icon.
   tray: { countdown: false },
@@ -53,6 +61,12 @@ const DEFAULTS = Object.freeze({
 const KEEP_DAYS = [90, 180, 365, 730, 1825];
 
 const SETUPS = ['sitStand', 'sitOnly', 'standOnly', 'home'];
+
+/** Minutes offered for Snooze. */
+const SNOOZE_CHOICES = [5, 10, 15, 30];
+
+const MAX_OWN_MOVES = 30;
+const MAX_MOVE_LENGTH = 120;
 
 const TIME_RE = /^([01]\d|2[0-3]):[0-5]\d$/;
 
@@ -178,7 +192,19 @@ function normalize(input) {
       enabled: bool(g('workdayNudge').enabled, d.workdayNudge.enabled),
       hours: num(g('workdayNudge').hours, d.workdayNudge.hours, 1, 16),
     },
-    reminders: { style, sound: bool(g('reminders').sound, d.reminders.sound) },
+    reminders: {
+      style,
+      sound: bool(g('reminders').sound, d.reminders.sound),
+      screen: ['active', 'main'].includes(g('reminders').screen) ? g('reminders').screen : d.reminders.screen,
+      snoozeMin: nearest(SNOOZE_CHOICES, num(g('reminders').snoozeMin, d.reminders.snoozeMin, 1, 60)),
+    },
+    moves: {
+      own: (Array.isArray(g('moves').own) ? g('moves').own : [])
+        .filter((m) => m && typeof m.text === 'string' && m.text.trim())
+        .slice(0, MAX_OWN_MOVES)
+        .map((m) => ({ text: m.text.trim().replace(/\s+/g, ' ').slice(0, MAX_MOVE_LENGTH), place: SETUPS.includes(m.place) ? m.place : 'all' })),
+      hidden: MOVES.map((m) => m.id).filter((id) => Array.isArray(g('moves').hidden) && g('moves').hidden.includes(id)),
+    },
     fullScreen: {
       enabled: bool(g('fullScreen').enabled, d.fullScreen.enabled),
       mode: ['cover', 'lock'].includes(g('fullScreen').mode) ? g('fullScreen').mode : d.fullScreen.mode,
@@ -190,6 +216,11 @@ function normalize(input) {
       ),
       showDone: bool(g('fullScreen').showDone, d.fullScreen.showDone),
       showSnooze: bool(g('fullScreen').showSnooze, d.fullScreen.showSnooze),
+      headsUp: bool(g('fullScreen').headsUp, d.fullScreen.headsUp),
+    },
+    shortcuts: {
+      enabled: bool(g('shortcuts').enabled, d.shortcuts.enabled),
+      ...Object.fromEntries(ACTIONS.map((a) => [a, g('shortcuts')[a] === '' || validKeys(g('shortcuts')[a]) ? g('shortcuts')[a] : d.shortcuts[a]])),
     },
     startAtLogin: bool(i.startAtLogin, d.startAtLogin),
     tray: { countdown: bool(g('tray').countdown, d.tray.countdown) },
@@ -223,4 +254,4 @@ class SettingsStore {
   }
 }
 
-module.exports = { DEFAULTS, SETUPS, KEEP_DAYS, normalize, SettingsStore };
+module.exports = { DEFAULTS, SETUPS, KEEP_DAYS, SNOOZE_CHOICES, normalize, SettingsStore };

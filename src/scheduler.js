@@ -5,7 +5,7 @@
  * every few seconds and shows whatever reminders it returns.
  */
 
-const { movesFor, tipsFor } = require('./content');
+const { tipsFor, rotate, moveAt } = require('./content');
 const { OUTCOMES, KINDS, emptyShown, emptyResponses, dayString } = require('./history');
 
 const MIN = 60 * 1000;
@@ -63,17 +63,6 @@ function shiftDayKey(settings, now) {
 
 function sameJSON(a, b) {
   return JSON.stringify(a) === JSON.stringify(b);
-}
-
-/**
- * Item n of a list, stepping through it with a stride that visits every item once per round,
- * so movements for the same body part (listed together) don't come back to back.
- */
-function rotate(list, n) {
-  const len = list.length;
-  const gcd = (a, b) => (b ? gcd(b, a % b) : a);
-  const stride = [7, 5, 3, 1].find((k) => gcd(k, len) === 1);
-  return list[(n * stride) % len];
 }
 
 /** Wording of the break reminder in the single-posture setups. */
@@ -855,8 +844,10 @@ class Scheduler {
       }
       st.snoozed = st.snoozed.filter((s) => !due.includes(s));
       // Water is worded anew: the count may have changed, and it may have been snoozed in a call.
-      out.push(...due.map((s) => ({ ...(s.reminder.kind === 'water' ? this.waterCard() : s.reminder), snoozed: true })));
-      if (due.some((s) => s.reminder.kind === 'water')) st.lastWater = now; // the next one is an interval after this
+      out.push(...due.map((s) => ({ ...(s.reminder.kind === 'water' ? this.waterCard() : this.upToDate(s.reminder, now)), snoozed: true })));
+      // The next one is an interval after this
+      if (due.some((s) => s.reminder.kind === 'water')) st.lastWater = now;
+      if (due.some((s) => s.reminder.kind === 'eyes')) st.lastEye = now;
       return { reminders: out, mode: 'active' };
     }
 
@@ -916,13 +907,14 @@ class Scheduler {
     }
 
     // 20-20-20 on its own, unless it's part of a cycle reminder: this one (foldEyes) or one that comes soon
-    if (!cycle && this.eyesDue(now) && !this.eyesJoinCycle(now)) {
+    if (!cycle && this.eyesDue(now) && !this.eyesJoinCycle(now) && !this.snoozedKind(['eyes'])) {
       out.push({
         kind: 'eyes',
         title: '20-20-20 eye break',
         lines: ['Look at something about 6 m (20 ft) away for 20 seconds.', this.nextTip()],
         sticky: false,
         countdownSec: 20,
+        pic: 'look-far',
       });
       st.lastEye = now;
       st.stats.eyes += 1;
@@ -933,6 +925,19 @@ class Scheduler {
     if (water) out.push(water);
 
     return { reminders: out, mode: 'active' };
+  }
+
+  /** A stand / move / rest reminder that was snoozed: how long you've been sitting or standing, and what it can still offer. */
+  upToDate(reminder, now) {
+    const st = this.state;
+    const from = this.isSingle() ? this.workPosture() : { stand: 'sit', move: 'stand' }[reminder.kind];
+    if (!CYCLE_KINDS.includes(reminder.kind) || st.phase !== from) return reminder;
+    const spent = `You've been ${st.phase === 'sit' ? 'sitting' : 'standing'} for ${fmtMin(this.postureMinutes(now))}.`;
+    return {
+      ...reminder,
+      lines: [spent, ...reminder.lines.filter((l) => !/^You('ve been (sitting|standing)| were in a call) for /.test(l))],
+      keepGoing: this.keepGoingOffer({ phase: st.phase, start: st.phaseStart }, now),
+    };
   }
 
   /** Time at the desk since the last tick, into today's totals. A gap of 3 min or more was time away, not desk time. */
@@ -1091,7 +1096,8 @@ class Scheduler {
     } else if (st.phase === 'stand') {
       const from = this.cycleFrom('move');
       this.startCycle('move', from, now);
-      const lines = [this.nextStretch(), this.foldEyes(now), 'Then lower the desk and sit.'].filter(Boolean);
+      const move = this.nextMove();
+      const lines = [move.text, this.foldEyes(now), 'Then lower the desk and sit.'].filter(Boolean);
       st.lastEye = now; // moving around rests the eyes too
       if (spent >= ss.standMin + 2) lines.unshift(`You've been standing for ${fmtMin(spent)}.`);
       return {
@@ -1100,6 +1106,7 @@ class Scheduler {
         lines,
         sticky: this.asksOnScreen('move'), // stays until you're back
         countdownSec: ss.moveMin * 60,
+        pic: move.pic,
         keepGoing: this.keepGoingOffer(from, now),
       };
     } else {
@@ -1132,7 +1139,8 @@ class Scheduler {
     const lines = [];
     if (spent >= c.workMin + 2) lines.push(`You've been ${work === 'sit' ? 'sitting' : 'standing'} for ${fmtMin(spent)}.`);
     if (text.before) lines.push(text.before);
-    lines.push(this.nextStretch());
+    const move = this.nextMove();
+    lines.push(move.text);
     if (eyes) lines.push(eyes);
     if (text.after) lines.push(text.after);
     return {
@@ -1141,6 +1149,7 @@ class Scheduler {
       lines,
       sticky: this.asksOnScreen(brk), // stays until you're back
       countdownSec: c.breakMin * 60,
+      pic: move.pic,
       keepGoing: this.keepGoingOffer(from, now),
     };
   }
@@ -1155,6 +1164,7 @@ class Scheduler {
     if (!this.eyesDue(now)) return null;
     this.state.lastEye = now;
     this.state.stats.eyes += 1;
+    this.state.snoozed = this.state.snoozed.filter((s) => s.reminder.kind !== 'eyes'); // a snoozed one is part of this
     return EYES_TOO;
   }
 
@@ -1339,10 +1349,11 @@ class Scheduler {
     this.state.snoozed = this.state.snoozed.filter((s) => !['stand', 'move', 'rest'].includes(s.reminder.kind));
   }
 
-  nextStretch() {
-    const s = rotate(movesFor(this.settings.setup), this.state.stretchIdx);
+  /** The next movement: { text, pic }. */
+  nextMove() {
+    const m = moveAt(this.settings, this.state.stretchIdx);
     this.state.stretchIdx += 1;
-    return s;
+    return m;
   }
 
   nextTip() {
@@ -1399,7 +1410,9 @@ class Scheduler {
     if (cfg.eyes.enabled) {
       // One that joins the next cycle reminder comes when that does.
       const own = st.lastEye.getTime() + cfg.eyes.everyMin * MIN;
-      const due = this.eyesJoinCycle(now) ? Math.max(own, st.phaseDue, snoozedCycle ? snoozedCycle.due : 0) : own;
+      const snoozedEyes = st.snoozed.find((s) => s.reminder.kind === 'eyes');
+      const joined = this.eyesJoinCycle(now) ? Math.max(own, st.phaseDue, snoozedCycle ? snoozedCycle.due : 0) : own;
+      const due = snoozedEyes ? snoozedEyes.due : joined;
       list.push({ label: 'Eye break', due: Number(due) });
     }
     if (cfg.longBreak.enabled) list.push({ label: 'Long break', due: st.lastLong.getTime() + cfg.longBreak.everyMin * MIN });

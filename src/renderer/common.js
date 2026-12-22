@@ -80,4 +80,23 @@ function dayButtons(box, days, onChange) {
   );
 }
 
-if (typeof module !== 'undefined') module.exports = { describeShift, describeTimes, duration, PACE_NOTE };
+const PLACE_NAMES = { all: 'Every place', sitStand: 'Sit-stand desk', sitOnly: 'Sitting desk', standOnly: 'Standing desk', home: 'Sofa or chair' };
+
+/** The shortcut someone is pressing, as saved ('Control+Alt+P'), or null while it isn't one: only modifiers, or a letter they'd type. */
+function keysOf(e, platform) {
+  const mods = [e.ctrlKey && 'Control', e.altKey && 'Alt', e.shiftKey && 'Shift', e.metaKey && (platform === 'darwin' ? 'Command' : 'Super')].filter(Boolean);
+  // By the key's place when the letter isn't plain: Option+P types a symbol on a Mac.
+  const key = /^[a-z0-9]$/i.test(e.key) ? e.key.toUpperCase() : e.code.replace(/^(Key|Digit|Arrow)/, '');
+  if (!/^([A-Z0-9]|F([1-9]|1\d|2[0-4])|Space|Up|Down|Left|Right|Home|End|PageUp|PageDown|Insert|Delete)$/.test(key)) return null;
+  if (!mods.some((m) => m !== 'Shift') && !/^F\d/.test(key)) return null;
+  return [...mods, key].join('+');
+}
+
+/** How a shortcut is written on this system: ⌃⌥P on a Mac, Alt+Shift+P elsewhere. */
+function showKeys(keys, platform) {
+  const mac = platform === 'darwin';
+  const names = mac ? { Control: '⌃', Alt: '⌥', Shift: '⇧', Command: '⌘' } : { Control: 'Ctrl', Super: 'Win' };
+  return keys.split('+').map((k) => names[k] || k).join(mac ? '' : '+');
+}
+
+if (typeof module !== 'undefined') module.exports = { describeShift, describeTimes, duration, PACE_NOTE, PLACE_NAMES, keysOf, showKeys };

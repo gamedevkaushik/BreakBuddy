@@ -18,12 +18,15 @@
       <p id="label" class="label">Movement break</p>
       <h1 id="title">Move</h1>
 
+      <div class="stage">
       <div class="ring" id="ring" hidden>
         <svg viewBox="0 0 120 120" aria-hidden="true">
           <circle class="track" cx="60" cy="60" r="54" />
           <circle class="progress" id="progress" cx="60" cy="60" r="54" />
         </svg>
         <span id="left" class="left" role="timer" aria-live="off">0:00</span>
+      </div>
+      <img id="pic" class="pic" alt="" hidden />
       </div>
 
       <ul id="lines" class="lines"></ul>
@@ -32,9 +35,10 @@
 
       <div class="actions" id="actions">
         <button id="keep" class="ghost" type="button" hidden>Keep going</button>
-        <button id="snooze" class="ghost" type="button" hidden>Snooze 5 min</button>
+        <span class="split" id="snoozeBox" hidden><button id="snooze" class="ghost" type="button">Snooze 5 min</button><button id="more" class="ghost" type="button" aria-label="Snooze for longer" aria-expanded="false" aria-controls="snoozeRow">&#9662;</button></span>
         <button id="done" class="primary" type="button" hidden>Done</button>
       </div>
+      <div id="snoozeRow" class="snooze-row" hidden></div>
     </main>
 
     <footer class="bottom">
@@ -44,6 +48,7 @@
       </button>
     </footer>
   </div>
+  <script src="reminder.js"></script>
   <script src="break.js"></script>
 </body>
 </html>

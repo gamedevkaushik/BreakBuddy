@@ -19,6 +19,8 @@ contextBridge.exposeInMainWorld('bb', {
   historyInfo: () => ipcRenderer.invoke('history:info'),
   clearHistory: () => ipcRenderer.invoke('history:clear'),
   historyReport: (kind, offset) => ipcRenderer.invoke('history:report', kind, offset),
+  shortcutInfo: () => ipcRenderer.invoke('shortcuts:info'),
+  holdShortcuts: (held) => ipcRenderer.send('shortcuts:hold', held === true),
   callInfo: () => ipcRenderer.invoke('calls:info'),
   onCallsChanged: (fn) => ipcRenderer.on('calls:changed', () => fn()),
 
@@ -34,5 +36,7 @@ contextBridge.exposeInMainWorld('bb', {
   keepGoing: () => ipcRenderer.send('popup:keep'),
   posture: (p) => ipcRenderer.send('popup:posture', p === 'stand' ? 'stand' : 'sit'), // the tiny pop-up in a call
   place: (setup) => ipcRenderer.send('popup:place', String(setup)), // "Where are you working today?"
+  startBreak: () => ipcRenderer.send('popup:start'), // the heads-up before a full-screen break
+  onPress: (fn) => ipcRenderer.on('button:press', (_e, name) => fn(name)), // a keyboard shortcut: 'done' or 'snooze'
   resize: (height) => ipcRenderer.send('popup:resize', height),
 });
