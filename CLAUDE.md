@@ -15,7 +15,7 @@ npm run dist:mac          # build .dmg on a Mac; dist:win / dist:linux on those 
 ```
 
 Headless smoke test (used in CI on Linux): `BREAKBUDDY_SELFTEST=/tmp/bbtest xvfb-run -a npx electron --no-sandbox --disable-gpu .`
-It opens the tray, a pop-up and the settings window, edits a setting, switches the setup and picks a pace ("How often") through the UI, then for each
+It opens the tray, a pop-up and the settings window, edits a setting, switches the setup and picks a pace ("How often") through the UI, clicks through the first-run welcome, then for each
 setup switches from the tray, shows its cycle reminder in the real pop-up and undoes it from the tray, clicks every
 Settings tab, sets a water goal and counts glasses from the water pop-up and the tray, fakes a call (reminders wait, the
 pop-up is put away, the tiny sit or stand and water pop-ups are answered, an update notice waits, the catch-up comes after; a call during a break asks which it is) and asks the real microphone/camera check once, answers a 15-minute break
@@ -103,7 +103,8 @@ on Linux `capturePage()` of a hidden window never settles.
   fallback plus (job `test-windows-audio`) the helper with a virtual sound card that `native/win/FakeMeeting.cs` records from.
   Not yet tried during a live call on Windows or Linux.
 - `src/main.js`: Electron main process: tray + menu (rebuilt every 15 s tick), pop-up window queue, system notifications,
-  idle via `powerMonitor.getSystemIdleTime()` plus lock-screen events, IPC handlers, first-run opens settings, self-test.
+  idle via `powerMonitor.getSystemIdleTime()` plus lock-screen events, IPC handlers, first run opens the welcome (`openWelcome()`), self-test. Opening the app again
+  while it runs (`second-instance`; `activate` on macOS) brings up Settings (`openAgain()`): the way in when the tray icon can't be found.
 - `src/popupQueue.js`: pure pop-up queue rules: a newer reminder replaces an older one of the same kind
   (stand/move share a slot), so ignored pop-ups never pile up. A "Try one" sample shows in front of a real one, which comes back after it. Tested in `test/popupQueue.test.js`.
 - `src/presentation.js`: how a reminder is shown, pure: `presentation(reminder, settings)` -> pop-up / notification, or
@@ -120,7 +121,8 @@ on Linux `capturePage()` of a hidden window never settles.
 - `src/autostart.js`: start at login (`setLoginItemSettings` on Windows/macOS, `~/.config/autostart/*.desktop` on Linux).
 - `src/preload.js`: the only bridge to renderers (`window.bb`), contextIsolation + sandbox on.
 - `src/renderer/`: `break.*` (full-screen break: timer ring, movement, why it matters, hold-to-skip), `settings.*` (auto-saves on change, 400 ms debounce; six tabs: setup, schedule, breaks, reminders, history, general;
-  last tab kept in localStorage, `openSettings(tab)` opens on a given one) and `popup.*` (countdown, Done, Snooze, chime via Web Audio).
+  last tab kept in localStorage, `openSettings(tab)` opens on a given one), `welcome.*` (first run: setup, hours, pace, each saved with Next, then
+  the tray icon and a sample; shown once, also when closed halfway), `common.js` (shared by those two, tested in `test/common.test.js`) and `popup.*` (countdown, Done, Snooze, chime via Web Audio).
 - `src/content.js`: movement and tip library, each item tagged with the setups it suits (`movesFor(setup)`,
   `tipsFor(setup)`); rotated with a stride so the same body area doesn't repeat back to back. Standing-desk
   movements give the legs a rest (no calf raises, squats, marching, lunges); floor movements are home-only.
@@ -145,7 +147,7 @@ on Linux `capturePage()` of a hidden window never settles.
 
 Pre-1.0: versions stay 0.x (GitHub pre-releases) until the owner decides it's ready for a public 1.0.
 
-Done: everything above; 236 unit tests passing; smoke test passing on Linux.
+Done: everything above; 239 unit tests passing; smoke test passing on Linux.
 **macOS:** runs from source and packaged (Apple silicon, Dec 2026; the self-test passes in both). Not yet checked on a Mac:
 opening a downloaded copy past Gatekeeper, the notifications permission, start at sign-in.
 Mac builds are signed ad hoc (`mac.identity: "-"`), not with an Apple certificate. Don't remove it without a real one:

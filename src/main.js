@@ -52,9 +52,9 @@ let todayStore;
 let lastTodaySave = 0;
 let selfTestBoot = null; // what the self-test found at start-up (today.json from an earlier run)
 const TODAY_SAVE_MS = 60 * 1000;
-let firstRun = false;
 let tray = null;
 let settingsWin = null;
+let welcomeWin = null;
 let popupWin = null;
 let popupReady = false;
 let popupQueue = [];
@@ -846,12 +846,38 @@ function openSettings(tab) {
     settingsWin.focus();
     return;
   }
-  settingsWin = new BrowserWindow({
-    width: 760,
-    height: 760,
+  settingsWin = pageWindow('settings.html', { width: 760, height: 760, title: 'BreakBuddy Settings' }, tab ? { query: { tab } } : undefined);
+  settingsWin.on('closed', () => {
+    settingsWin = null;
+  });
+}
+
+/** First run: three questions, where the tray icon is and a sample reminder (renderer/welcome.*). */
+function openWelcome() {
+  if (welcomeWin && !welcomeWin.isDestroyed()) {
+    welcomeWin.show();
+    welcomeWin.focus();
+    return;
+  }
+  welcomeWin = pageWindow('welcome.html', { width: 620, height: 600, title: 'Welcome to BreakBuddy' });
+  welcomeWin.on('closed', () => {
+    welcomeWin = null;
+  });
+}
+
+/** BreakBuddy was opened again while it's running, perhaps because its tray icon is hard to find. */
+function openAgain() {
+  if (!store) return; // still starting
+  if (welcomeWin) openWelcome();
+  else openSettings();
+}
+
+/** A normal window with one of the pages in renderer/. */
+function pageWindow(file, options, load) {
+  const win = new BrowserWindow({
     minWidth: 560,
     minHeight: 500,
-    title: 'BreakBuddy Settings',
+    ...options,
     icon: isMac ? undefined : path.join(ASSETS, 'icon.png'),
     autoHideMenuBar: true,
     show: false,
@@ -862,15 +888,13 @@ function openSettings(tab) {
       nodeIntegration: false,
     },
   });
-  settingsWin.removeMenu();
-  settingsWin.loadFile(path.join(__dirname, 'renderer', 'settings.html'), tab ? { query: { tab } } : undefined);
-  settingsWin.once('ready-to-show', () => {
-    settingsWin.show();
+  win.removeMenu();
+  win.loadFile(path.join(__dirname, 'renderer', file), load);
+  win.once('ready-to-show', () => {
+    win.show();
     if (isMac) app.focus({ steal: true });
   });
-  settingsWin.on('closed', () => {
-    settingsWin = null;
-  });
+  return win;
 }
 
 /** "Try one" in Settings: a sample of each reminder, worded for the current setup. */
@@ -917,7 +941,6 @@ function sampleReminder(kind) {
 ipcMain.handle('settings:get', () => ({
   settings: store.data,
   updates: updateState(),
-  firstRun,
   defaults: DEFAULTS,
   paces: PACES,
   platform: process.platform,
@@ -926,12 +949,15 @@ ipcMain.handle('settings:get', () => ({
   projectUrl: PROJECT_URL,
 }));
 
-ipcMain.handle('settings:save', (_e, next) => {
+ipcMain.handle('settings:open', () => openSettings());
+
+ipcMain.handle('settings:save', (e, next) => {
   const before = store.data.setup;
   const saved = store.save({ ...next, firstRunDone: true });
   keepInStep(() => scheduler.updateSettings(saved, new Date()));
   if (saved.setup !== before) dropCyclePopups();
   applyStartAtLogin(app, saved.startAtLogin);
+  if (settingsWin && !settingsWin.isDestroyed() && e.sender !== settingsWin.webContents) pushSettingsToWindow(saved); // from the welcome window
   lastMode = 'active';
   tick();
   return saved;
@@ -952,7 +978,8 @@ ipcMain.handle('link:open', (_e, url) => {
 
 // --------------------------------------------------------------------- boot
 
-app.on('second-instance', () => openSettings());
+app.on('second-instance', () => openAgain());
+app.on('activate', () => openAgain()); // macOS: opened again from Finder, Spotlight or the Dock
 app.on('window-all-closed', (e) => e.preventDefault()); // keep running in the tray
 
 app.whenReady().then(() => {
@@ -992,8 +1019,7 @@ app.whenReady().then(() => {
   lastUpdateAttempt = Date.now() - DAY_MS + 60 * 1000;
 
   if (!store.data.firstRunDone && !SELFTEST) {
-    firstRun = true;
-    openSettings();
+    openWelcome();
     store.save({ ...store.data, firstRunDone: true });
   }
 
@@ -1126,6 +1152,59 @@ async function selfTestPace(step, shots) {
   step('pace: Your own times brings them back', () => {
     if (back.on !== 'custom' || back.sit !== '25' || store.data.water.everyMin !== DEFAULTS.water.everyMin) throw new Error(JSON.stringify(back));
   });
+}
+
+/** The first-run welcome, clicked through: every answer is saved, Settings (open behind it) follows, the sample shows. */
+async function selfTestWelcome(step, shots) {
+  const normal = store.data;
+  openWelcome();
+  await waitUntil(() => welcomeWin.isVisible());
+  await wait(500);
+  const js = (code) => welcomeWin.webContents.executeJavaScript(`(() => { ${code} })()`);
+  const look = () =>
+    js(`return { step: document.querySelector('[data-step]:not([hidden])').dataset.step, next: document.getElementById('next').textContent,
+      gentle: document.querySelector('[data-pace="gentle"]').textContent, where: document.getElementById('where').textContent,
+      icon: document.getElementById('trayIcon').naturalWidth, fits: document.documentElement.scrollHeight <= innerHeight };`);
+  const next = async (change) => {
+    await js(`${change} document.getElementById('next').click(); return true;`);
+    await wait(400);
+    return look();
+  };
+  const seen = [await look()];
+  await capture(welcomeWin, 'welcome-setup', shots);
+  seen.push(await next(`document.querySelector('[value="standOnly"]').click();`));
+  await capture(welcomeWin, 'welcome-hours', shots);
+  seen.push(await next(`const el = document.getElementById('start'); el.value = '07:30'; el.dispatchEvent(new Event('change'));`));
+  await capture(welcomeWin, 'welcome-pace', shots);
+  seen.push(await next(`document.querySelector('[value="gentle"]').click();`));
+  step('welcome: three questions, then where to find it', () => {
+    if (seen.map((s) => s.step).join() !== 'setup,hours,pace,done' || !seen.every((s) => s.fits)) throw new Error(JSON.stringify(seen));
+    if (!seen[2].gentle.includes('Rest 5 min after every 45 min of standing')) throw new Error(seen[2].gentle);
+    if (seen[3].next !== 'Done' || !seen[3].where || seen[3].icon !== 32) throw new Error(JSON.stringify(seen[3]));
+  });
+  step('welcome: the answers are saved', () => {
+    const { setup, workHours } = store.data;
+    if (setup !== 'standOnly' || workHours.start !== '07:30' || paceOf(store.data) !== 'gentle') throw new Error(JSON.stringify({ setup, workHours }));
+    if (scheduler.posture() !== 'stand') throw new Error(`posture ${scheduler.posture()}`);
+  });
+  const behind = await settingsWin.webContents.executeJavaScript(`document.querySelector('[name="setup"]:checked').value + ' ' + document.querySelector('[data-path="workHours.start"]').value`);
+  await js(`document.getElementById('try').click(); return true;`);
+  await wait(800);
+  await capture(welcomeWin, 'welcome-done', shots);
+  step('welcome: Settings follows and the sample shows', () => {
+    if (behind !== 'standOnly 07:30') throw new Error(`Settings shows ${behind}`);
+    if (!popupWin.isVisible() || !currentReminder || !currentReminder.test || currentReminder.kind !== 'rest') throw new Error(`pop-up shows ${currentReminder && currentReminder.kind}`);
+  });
+  await popupWin.webContents.executeJavaScript(`document.getElementById('done').click()`);
+  openAgain(); // opened again meanwhile: it stays in front instead of Settings
+  js(`document.getElementById('next').click(); return true;`).catch(() => {}); // Done closes the window
+  await waitUntil(() => !welcomeWin);
+  step('welcome: Done closes it', () => {
+    if (welcomeWin) throw new Error('still open');
+  });
+  const saved = store.save(normal);
+  scheduler.updateSettings(saved, new Date());
+  pushSettingsToWindow(saved);
 }
 
 /** A newer release shows in the tray and Settings. Uses a made-up release list: the self-test never goes online. */
@@ -1841,6 +1920,7 @@ function runSelfTest() {
       .then(() => SELFTEST_SETUPS.reduce((p, t) => p.then(() => selfTestSetup(t, step, shots)), Promise.resolve()))
       .then(() => SELFTEST_TABS.reduce((p, tab) => p.then(() => selfTestTab(tab, step, shots)), Promise.resolve()))
       .then(() => selfTestPace(step, shots))
+      .then(() => selfTestWelcome(step, shots))
       .then(() => selfTestUpdate(step, shots))
       .then(() => selfTestFullScreen(step, shots))
       .then(() => selfTestWater(step, shots))

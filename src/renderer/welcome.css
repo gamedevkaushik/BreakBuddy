@@ -1,0 +1,12 @@
+/* On top of settings.css: the first-run welcome. */
+main { padding-top: 10px; }
+main h2 { font-size: 18px; margin-top: 6px; }
+main h2:focus { outline: none; } /* focused only so screen readers read the new step */
+#hours.off { opacity: 0.45; pointer-events: none; }
+.find { display: flex; gap: 14px; align-items: flex-start; margin-top: 12px; }
+.find b { font-weight: 600; }
+.find .hint { margin: 4px 0 6px; }
+.tray { flex: none; display: grid; place-items: center; width: 40px; height: 40px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+.space { margin-left: auto; }
+/* The macOS menu bar icon is black: light on a dark background, as in the menu bar itself */
+@media (prefers-color-scheme: dark) { .template { filter: invert(1); } }

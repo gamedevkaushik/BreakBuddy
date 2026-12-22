@@ -3,12 +3,13 @@
 const { contextBridge, ipcRenderer } = require('electron');
 
 contextBridge.exposeInMainWorld('bb', {
-  // settings window
+  // settings and welcome windows
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: (s) => ipcRenderer.invoke('settings:save', s),
   paceOf: (s) => ipcRenderer.invoke('pace:of', s),
   applyPace: (s, pace) => ipcRenderer.invoke('pace:apply', s, pace),
   testReminder: (kind) => ipcRenderer.invoke('reminder:test', kind),
+  openSettings: () => ipcRenderer.invoke('settings:open'),
   openLink: (url) => ipcRenderer.invoke('link:open', url),
   onSettingsChanged: (fn) => ipcRenderer.on('settings:changed', (_e, data) => fn(data)),
   checkUpdates: () => ipcRenderer.invoke('updates:check'),

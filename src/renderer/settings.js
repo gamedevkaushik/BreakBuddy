@@ -1,8 +1,5 @@
 'use strict';
 
-const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
-
 let settings = null;
 let defaults = null;
 let saveTimer = null;
@@ -11,26 +8,6 @@ let ownTimes = null; // the times you set yourself, to go back to after picking 
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
-
-function getPath(obj, p) {
-  return p.split('.').reduce((o, k) => (o == null ? o : o[k]), obj);
-}
-function setPath(obj, p, v) {
-  const keys = p.split('.');
-  const last = keys.pop();
-  const target = keys.reduce((o, k) => o[k], obj);
-  target[last] = v;
-}
-
-function toMin(hm) {
-  const [h, m] = hm.split(':').map(Number);
-  return h * 60 + m;
-}
-function duration(min) {
-  const h = Math.floor(min / 60);
-  const m = min % 60;
-  return h ? (m ? `${h} h ${m} min` : `${h} h`) : `${m} min`;
-}
 
 function render() {
   for (const el of $$('[data-path]')) {
@@ -67,26 +44,6 @@ function renderIgnoredApps() {
 
 // ------------------------------------------------------------ how often
 
-const PACE_NOTE = { gentle: 'Fewer interruptions. ', balanced: 'The default. ', frequent: 'Shorter, more often. ', custom: '' };
-
-/** "Sit 45 min, stand 15, move 3. Long break every 3 h, water every 75 min.": only what this setup uses and is on. */
-function describeTimes(time) {
-  const { setup } = settings;
-  const parts = [];
-  let cycle = '';
-  if (settings.sitStand.enabled && setup === 'sitStand') {
-    cycle = `Sit ${time('sitStand.sitMin')} min, stand ${time('sitStand.standMin')}, move ${time('sitStand.moveMin')}. `;
-  } else if (settings.sitStand.enabled) {
-    const [brk, work] = setup === 'standOnly' ? ['Rest', 'standing'] : ['Move', 'sitting'];
-    cycle = `${brk} ${time(`cycles.${setup}.breakMin`)} min after every ${time(`cycles.${setup}.workMin`)} min of ${work}. `;
-  }
-  if (settings.eyes.enabled && !(settings.sitStand.enabled && settings.eyes.combine)) parts.push(`eyes every ${duration(time('eyes.everyMin'))}`);
-  if (settings.longBreak.enabled) parts.push(`long break every ${duration(time('longBreak.everyMin'))}`);
-  if (settings.water.enabled) parts.push(`water every ${duration(time('water.everyMin'))}`);
-  const others = parts.join(', ');
-  return cycle + (others && `${others[0].toUpperCase()}${others.slice(1)}.`);
-}
-
 async function renderPace() {
   const pace = await window.bb.paceOf(settings);
   for (const r of $$('input[name="pace"]')) r.checked = r.value === pace;
@@ -94,7 +51,7 @@ async function renderPace() {
   for (const el of $$('[data-pace]')) {
     const name = el.dataset.pace;
     const times = name !== 'custom' ? paces[name] : pace !== 'custom' && ownTimes;
-    el.textContent = PACE_NOTE[name] + describeTimes((p) => (times ? times[p] : getPath(settings, p)));
+    el.textContent = PACE_NOTE[name] + describeTimes(settings, (p) => (times ? times[p] : getPath(settings, p)));
   }
 }
 
@@ -114,15 +71,7 @@ function renderHints() {
   renderPace();
   for (const el of $$('[data-dep]')) el.classList.toggle('off', !getPath(settings, el.dataset.dep));
 
-  const wh = settings.workHours;
-  const s = toMin(wh.start);
-  const e = toMin(wh.end);
-  let len = e - s;
-  if (len <= 0) len += 24 * 60;
-  $('#shiftHint').textContent =
-    s === e
-      ? 'Start and end are the same: reminders run all day on the chosen days.'
-      : `${duration(len)} session${e <= s ? ', ending after midnight' : ''}.`;
+  $('#shiftHint').textContent = describeShift(settings.workHours);
 
   for (const el of $$('[data-setup]')) el.hidden = el.dataset.setup !== settings.setup;
   // "Try one": only the sit-stand desk has a stand reminder; a standing desk rests instead of moving.
@@ -147,25 +96,10 @@ function renderHints() {
 }
 
 function renderDays() {
-  const box = $('#days');
-  box.replaceChildren(
-    ...DAY_ORDER.map((d) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'day';
-      b.textContent = DAY_NAMES[d];
-      b.setAttribute('aria-pressed', String(settings.workHours.days.includes(d)));
-      b.addEventListener('click', () => {
-        const set = new Set(settings.workHours.days);
-        if (set.has(d)) set.delete(d);
-        else set.add(d);
-        settings.workHours.days = [...set].sort();
-        renderDays();
-        queueSave();
-      });
-      return b;
-    }),
-  );
+  dayButtons($('#days'), settings.workHours.days, (days) => {
+    settings.workHours.days = days;
+    queueSave();
+  });
 }
 
 function renderMeals() {
@@ -637,7 +571,7 @@ function wire() {
   wireReport();
   let tab = 'setup';
   try {
-    tab = new URLSearchParams(location.search).get('tab') || (data.firstRun ? 'setup' : localStorage.getItem(TAB_KEY)) || 'setup';
+    tab = new URLSearchParams(location.search).get('tab') || localStorage.getItem(TAB_KEY) || 'setup';
   } catch {
     /* storage unavailable */
   }

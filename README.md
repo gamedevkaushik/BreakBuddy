@@ -66,7 +66,9 @@ Download the installer for your system from the [Releases](../../releases) page.
 | macOS 12+ | `BreakBuddy-x.y.z-arm64.dmg` (Apple silicon) or `-x64.dmg` (Intel) | Unsigned builds: open it once with right-click → **Open**, or allow it in System Settings → Privacy & Security. |
 | Linux | `BreakBuddy-x.y.z-x86_64.AppImage` or `.deb` | AppImage: `chmod +x` and run. On GNOME, tray icons need the *AppIndicator* extension. |
 
-After installing, BreakBuddy opens its settings once. Set your working hours, close the window, and it keeps running from the tray.
+The first time it starts, BreakBuddy asks three things: where you work, your working hours, and how often to remind you. It then
+shows you where its tray icon is, and what a reminder looks like if you want to see one. After that it runs from the tray.
+Can't find the icon? Open BreakBuddy again and its settings come up.
 
 ## Using it
 
@@ -105,7 +107,7 @@ Code layout:
 - `src/presentation.js`: how each reminder is shown (pop-up, notification, full screen; which buttons), unit-tested
 - `src/updates.js`: update-check rules (version order, which release to offer), unit-tested
 - `src/main.js`: Electron main process (tray, pop-ups, notifications, idle detection, the update request)
-- `src/renderer/`: the settings page and the pop-up
+- `src/renderer/`: the settings page, the first-run welcome, the pop-up and the full-screen break
 
 ## Releasing
 
