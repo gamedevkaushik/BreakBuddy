@@ -562,7 +562,8 @@ function placePopup(height) {
   if (!popupWin || popupWin.isDestroyed()) return;
   const { workArea } = screen.getPrimaryDisplay();
   const mini = Boolean(currentReminder && currentReminder.mini);
-  const w = mini ? 250 : 380;
+  // Fonts differ: Linux's default needs more room for "Where are you working today?".
+  const w = !mini ? 380 : currentReminder.kind === 'place' ? 300 : 250;
   const h = Math.max(mini ? 60 : 150, Math.min(420, Math.round(height)));
   popupWin.setBounds({ x: workArea.x + workArea.width - w - 16, y: workArea.y + workArea.height - h - 16, width: w, height: h });
 }
