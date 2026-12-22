@@ -1330,26 +1330,49 @@ class Scheduler {
     }
     if (this.askedKind() === 'posture') return ['Are you sitting or standing? See the small pop-up'];
     if (this.onBreak()) return [`On a break for ${fmtMin(Math.floor((now - st.asked.shownAt) / MIN))}: click Done when you're back`];
-    const lines = [];
+    const lines = this.upcoming(now).map((u) => `${u.label} in ${fmtMin((u.due - now) / MIN)}`);
+    if (cfg.sitStand.enabled && this.askedKind() === 'stand') lines.unshift('Time to stand: click Done once you do');
+    if (cfg.water.enabled) lines.push(this.waterStatus(now));
+    return lines;
+  }
+
+  /** The timers that are running, as { label, due }: the movement cycle first, then eyes and the long break. */
+  upcoming(now) {
+    const cfg = this.settings;
+    const st = this.state;
+    const list = [];
     const snoozedCycle = st.snoozed.find((s) => CYCLE_KINDS.includes(s.reminder.kind));
-    if (cfg.sitStand.enabled && this.askedKind() === 'stand') {
-      lines.push('Time to stand: click Done once you do');
-    } else if (cfg.sitStand.enabled) {
+    if (cfg.sitStand.enabled && this.askedKind() !== 'stand') {
       const next = this.isSingle()
         ? { sit: 'Move', stand: 'Rest', move: 'Sit', rest: 'Stand' }[st.phase]
         : { sit: 'Stand', stand: 'Move', move: 'Sit' }[st.phase];
       const due = snoozedCycle ? Math.max(snoozedCycle.due, st.phaseDue) : st.phaseDue;
-      lines.push(`${next} in ${fmtMin((due - now) / MIN)}`);
+      list.push({ label: next, due: Number(due) });
     }
     if (cfg.eyes.enabled) {
       // One that joins the next cycle reminder comes when that does.
       const own = st.lastEye.getTime() + cfg.eyes.everyMin * MIN;
       const due = this.eyesJoinCycle(now) ? Math.max(own, st.phaseDue, snoozedCycle ? snoozedCycle.due : 0) : own;
-      lines.push(`Eye break in ${fmtMin((due - now) / MIN)}`);
+      list.push({ label: 'Eye break', due: Number(due) });
     }
-    if (cfg.longBreak.enabled) lines.push(`Long break in ${fmtMin(cfg.longBreak.everyMin - (now - st.lastLong) / MIN)}`);
-    if (cfg.water.enabled) lines.push(this.waterStatus(now));
-    return lines;
+    if (cfg.longBreak.enabled) list.push({ label: 'Long break', due: st.lastLong.getTime() + cfg.longBreak.everyMin * MIN });
+    return list;
+  }
+
+  /** Which icon the tray shows: 'paused', 'call', 'break' or 'normal'. Checked in the same order as status(), so they agree. */
+  trayState(mode = 'active') {
+    if (this.isPaused()) return 'paused';
+    if (mode === 'off-hours' || mode === 'away') return 'normal';
+    if (this.inCall()) return 'call';
+    // A movement break shown as a notification only: nothing to answer, its timer ends it.
+    return this.onBreak() || ['move', 'rest'].includes(this.posture()) ? 'break' : 'normal';
+  }
+
+  /** The countdown in the macOS menu bar: the time in the first line of status(), or '' when nothing is counting down. */
+  countdown(now = new Date(), mode = 'active') {
+    if (this.trayState(mode) !== 'normal' || mode === 'off-hours' || mode === 'away' || this.askedKind()) return '';
+    const [next] = this.upcoming(now);
+    return next ? fmtMin((next.due - now) / MIN) : '';
   }
 
   waterStatus(now) {

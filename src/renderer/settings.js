@@ -555,6 +555,7 @@ function wire() {
   defaults = data.defaults;
   paces = data.paces;
   $('#devHint').hidden = data.isPackaged;
+  $('#menuBar').hidden = data.platform !== 'darwin'; // only macOS can show text beside the icon
   const meta = $('#meta');
   meta.textContent = `Version ${data.version} · `;
   const a = document.createElement('a');

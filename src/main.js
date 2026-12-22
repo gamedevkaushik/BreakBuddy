@@ -623,13 +623,22 @@ ipcMain.on('popup:resize', (_e, height) => placePopup(Number(height) || 200));
 
 // --------------------------------------------------------------------- tray
 
-function trayIcon() {
-  if (isMac) {
-    const img = nativeImage.createFromPath(path.join(ASSETS, 'trayTemplate.png'));
-    img.setTemplateImage(true);
-    return img;
-  }
-  return nativeImage.createFromPath(path.join(ASSETS, 'tray.png'));
+const TRAY_ICONS = { normal: 'tray', paused: 'trayPaused', call: 'trayCall', break: 'trayBreak' };
+let trayShows = { state: null, countdown: '' }; // what is in the tray now: only changes are sent, so it never flickers
+
+function trayIcon(state) {
+  const img = nativeImage.createFromPath(path.join(ASSETS, `${TRAY_ICONS[state]}${isMac ? 'Template' : ''}.png`));
+  if (isMac) img.setTemplateImage(true);
+  return img;
+}
+
+/** The icon says when you're paused, in a call or on a break; on macOS, optionally with the time to the next reminder. */
+function showTrayState(now) {
+  const state = scheduler.trayState(lastMode);
+  if (state !== trayShows.state) tray.setImage(trayIcon(state));
+  const countdown = isMac && store.data.tray.countdown ? scheduler.countdown(now, lastMode) : '';
+  if (countdown !== trayShows.countdown) tray.setTitle(countdown && ` ${countdown}`, { fontType: 'monospacedDigit' });
+  trayShows = { state, countdown };
 }
 
 /** Close stand/move pop-ups that no longer match what the user is doing. */
@@ -823,13 +832,16 @@ function buildMenu() {
 
 function refreshTray() {
   if (!tray || tray.isDestroyed()) return;
-  const lines = scheduler.status(new Date(), lastMode);
+  const now = new Date();
+  const lines = scheduler.status(now, lastMode);
+  showTrayState(now);
   tray.setToolTip(`BreakBuddy: ${lines[0] || ''}`.slice(0, 120));
   tray.setContextMenu(buildMenu());
 }
 
 function createTray() {
-  tray = new Tray(trayIcon());
+  tray = new Tray(trayIcon('normal'));
+  trayShows = { state: 'normal', countdown: '' };
   tray.on('click', () => {
     if (!isMac) tray.popUpContextMenu();
   });
@@ -1047,6 +1059,11 @@ function capture(win, name, shots) {
   return Promise.race([win.webContents.capturePage().then((img) => shots.push([name, img])), wait(5000)]);
 }
 const menuLabels = () => buildMenu().items.map((i) => i.label).filter(Boolean);
+/** Click a tray menu item, given by its label and those of the menus it's in. */
+const clickMenu = (...labels) => labels.reduce((menu, label) => {
+  const item = menu.items.find((i) => i.label === label);
+  return item.submenu || item.click();
+}, buildMenu());
 
 // What each setup should do when its cycle reminder comes up, and how to say "I didn't".
 const SELFTEST_SETUPS = [
@@ -1151,6 +1168,40 @@ async function selfTestPace(step, shots) {
   const back = await read();
   step('pace: Your own times brings them back', () => {
     if (back.on !== 'custom' || back.sit !== '25' || store.data.water.everyMin !== DEFAULTS.water.everyMin) throw new Error(JSON.stringify(back));
+  });
+}
+
+/** The tray icon: every state has its picture, pausing changes it at once, and on macOS the countdown takes its place beside it. */
+async function selfTestTray(step) {
+  step('tray: an icon for every state', () => {
+    for (const state of Object.keys(TRAY_ICONS)) {
+      const img = trayIcon(state);
+      const { width, height } = img.getSize();
+      if (img.isEmpty() || width !== 16 || height !== 16 || !img.getScaleFactors().includes(2) || img.isTemplateImage() !== isMac) throw new Error(state);
+    }
+  });
+  const seen = [trayShows.state];
+  clickMenu('Pause', '30 minutes');
+  seen.push(trayShows.state);
+  clickMenu('Resume reminders');
+  seen.push(trayShows.state);
+  step('tray: paused shows at once, and goes again', () => {
+    if (seen.join() !== 'normal,paused,normal') throw new Error(seen.join());
+  });
+  const set = (on) => settingsWin.webContents.executeJavaScript(`(() => { const el = document.querySelector('[data-path="tray.countdown"]');
+    if (el.checked !== ${on}) el.click(); return !document.getElementById('menuBar').hidden; })()`);
+  const plain = tray.getBounds().width;
+  const offered = await set(true);
+  await waitUntil(() => store.data.tray.countdown);
+  await wait(300);
+  const wide = tray.getBounds().width;
+  const { countdown } = trayShows;
+  await set(false);
+  await waitUntil(() => !store.data.tray.countdown);
+  await wait(300);
+  step('tray: the countdown, on macOS only', () => {
+    if (offered !== isMac || trayShows.countdown !== '') throw new Error(JSON.stringify({ offered, after: trayShows }));
+    if (isMac ? !/^\d+m$/.test(countdown) || wide <= plain : countdown) throw new Error(JSON.stringify({ countdown, plain, wide }));
   });
 }
 
@@ -1425,10 +1476,12 @@ async function selfTestBreak(step, shots) {
     if (!/^\+0:0\d$/.test(ui.left)) throw new Error(`timer shows ${ui.left}`);
     if (menuLabels()[0] !== "On a break for 25m: click Done when you're back") throw new Error(menuLabels()[0]);
     if (popupQueue.length) throw new Error(`${popupQueue[0].kind} waiting behind it`);
+    if (trayShows.state !== 'break') throw new Error(`the tray shows ${trayShows.state}`);
   });
   await popupWin.webContents.executeJavaScript(`document.getElementById('done').click()`);
   await wait(400);
   step('break: Done counts 25 min of break, and sitting starts now', () => {
+    if (trayShows.state !== 'normal') throw new Error(`the tray still shows ${trayShows.state}`);
     const got = st.stats.breakMin - breakMin;
     if (Math.abs(got - 25) > 0.5) throw new Error(`break ${got} min`);
     if (st.stats.sitMin - sitMin > 0.1) throw new Error(`sitting +${st.stats.sitMin - sitMin} min`);
@@ -1571,7 +1624,7 @@ async function selfTestCalls(step, shots) {
   const [miniW, miniH] = popupWin.getSize();
   step('calls: a tiny sit or stand pop-up in a call, everything else waits', () => {
     if (!currentReminder || !currentReminder.mini || !popupWin.isVisible() || popupQueue.length) throw new Error(`pop-up shows ${currentReminder && currentReminder.kind}`);
-    if (lastMode !== 'call') throw new Error(`mode ${lastMode}`);
+    if (lastMode !== 'call' || trayShows.state !== 'call') throw new Error(`mode ${lastMode}, the tray shows ${trayShows.state}`);
     if (JSON.stringify(standAsk) !== JSON.stringify({ title: 'Time to stand?', info: 'Sitting for 25m', buttons: ['Standing', 'Still sitting'], fits: true })) throw new Error(JSON.stringify(standAsk));
     if (miniW > 260 || miniH > 90) throw new Error(`${miniW} x ${miniH}`);
     if (scheduler.posture() !== 'sit') throw new Error(`posture ${scheduler.posture()} before the answer`);
@@ -1921,6 +1974,7 @@ function runSelfTest() {
       .then(() => SELFTEST_TABS.reduce((p, tab) => p.then(() => selfTestTab(tab, step, shots)), Promise.resolve()))
       .then(() => selfTestPace(step, shots))
       .then(() => selfTestWelcome(step, shots))
+      .then(() => selfTestTray(step))
       .then(() => selfTestUpdate(step, shots))
       .then(() => selfTestFullScreen(step, shots))
       .then(() => selfTestWater(step, shots))

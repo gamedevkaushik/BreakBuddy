@@ -15,7 +15,7 @@ npm run dist:mac          # build .dmg on a Mac; dist:win / dist:linux on those 
 ```
 
 Headless smoke test (used in CI on Linux): `BREAKBUDDY_SELFTEST=/tmp/bbtest xvfb-run -a npx electron --no-sandbox --disable-gpu .`
-It opens the tray, a pop-up and the settings window, edits a setting, switches the setup and picks a pace ("How often") through the UI, clicks through the first-run welcome, then for each
+It opens the tray, a pop-up and the settings window, edits a setting, switches the setup and picks a pace ("How often") through the UI, clicks through the first-run welcome, checks the tray icon for paused (and the macOS countdown), then for each
 setup switches from the tray, shows its cycle reminder in the real pop-up and undoes it from the tray, clicks every
 Settings tab, sets a water goal and counts glasses from the water pop-up and the tray, fakes a call (reminders wait, the
 pop-up is put away, the tiny sit or stand and water pop-ups are answered, an update notice waits, the catch-up comes after; a call during a break asks which it is) and asks the real microphone/camera check once, answers a 15-minute break
@@ -55,6 +55,8 @@ on Linux `capturePage()` of a hidden window never settles.
   `keepGoing()` / `continueFrom()` extend the current posture (capped by `maxSitMin`/`maxStandMin`);
   `setPosture()` corrects it: if the user ignored the last automatic switch (`autoFrom`), it is undone and the
   posture counts from its real start (next reminder no sooner than `graceMin`), otherwise the switch starts now. Test anything here in `test/scheduler.test.js` with simulated time.
+  Tray: `status()` is the text; `trayState(mode)` (normal / paused / call / break) picks the icon and must agree with it, so both check in
+  the same order; `countdown()` is the first timer of `upcoming()`. Tested in `test/trayState.test.js`.
 - `src/settings.js`: defaults, `normalize()` (merges, clamps, rejects junk; always run user input through it), and
   `SettingsStore` (atomic write to `settings.json` in Electron's userData folder).
 - `src/pace.js`: "How often" in Settings, pure: `PACES` (gentle / balanced / frequent: the times of every setup's cycle, eyes, long
@@ -102,7 +104,10 @@ on Linux `capturePage()` of a hidden window never settles.
   source recorded by `parecord` and a stand-in `/dev/video9` on Linux, the helper on macOS, and on Windows the privacy-log
   fallback plus (job `test-windows-audio`) the helper with a virtual sound card that `native/win/FakeMeeting.cs` records from.
   Not yet tried during a live call on Windows or Linux.
-- `src/main.js`: Electron main process: tray + menu (rebuilt every 15 s tick), pop-up window queue, system notifications,
+- `assets/tray*.png`: one icon per state (`TRAY_ICONS` in main.js; `...Template` = black, for the macOS menu bar), drawn by
+  `scripts/make_icons.py`. The call sign is a handset on purpose: a camera or microphone would look as if BreakBuddy were recording.
+- `src/main.js`: Electron main process: tray + menu (rebuilt every 15 s tick; `showTrayState()` changes the icon only when the state does, and on macOS
+  shows the countdown if `tray.countdown` is on), pop-up window queue, system notifications,
   idle via `powerMonitor.getSystemIdleTime()` plus lock-screen events, IPC handlers, first run opens the welcome (`openWelcome()`), self-test. Opening the app again
   while it runs (`second-instance`; `activate` on macOS) brings up Settings (`openAgain()`): the way in when the tray icon can't be found.
 - `src/popupQueue.js`: pure pop-up queue rules: a newer reminder replaces an older one of the same kind
@@ -147,7 +152,7 @@ on Linux `capturePage()` of a hidden window never settles.
 
 Pre-1.0: versions stay 0.x (GitHub pre-releases) until the owner decides it's ready for a public 1.0.
 
-Done: everything above; 239 unit tests passing; smoke test passing on Linux.
+Done: everything above; 249 unit tests passing; smoke test passing on Linux.
 **macOS:** runs from source and packaged (Apple silicon, Dec 2026; the self-test passes in both). Not yet checked on a Mac:
 opening a downloaded copy past Gatekeeper, the notifications permission, start at sign-in.
 Mac builds are signed ad hoc (`mac.identity: "-"`), not with an Apple certificate. Don't remove it without a real one:

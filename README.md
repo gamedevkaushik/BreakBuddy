@@ -40,6 +40,8 @@ Runs quietly in the system tray (menu bar on macOS) on **Windows, macOS and Linu
   hidden so you wait for the timer); *Lock until the timer ends* also comes back if you switch away. There's always an
   emergency exit: hold *Emergency? Hold to skip* (or Esc) for 3 seconds
 - **Pause** for 30 min / 1 h / 2 h / the rest of the session from the tray menu
+- **See it at a glance**: the tray icon changes to a pause sign when reminders are paused, a phone in a call and a cup on a
+  break. On macOS it can also show the time to your next reminder beside it (Settings → General, off by default)
 - **Start at sign-in**
 - **Remembers your day**: today's totals and timers survive a restart, a crash or an update, and BreakBuddy keeps a
   short summary of each day (active time, sitting, standing, calls, breaks, glasses of water, and what you did with each reminder) for a year by

@@ -38,6 +38,8 @@ const DEFAULTS = Object.freeze({
     showSnooze: true,
   },
   startAtLogin: true,
+  // macOS only: the time to the next reminder beside the menu bar icon.
+  tray: { countdown: false },
   // Daily check for a newer release on GitHub (notify only; nothing is downloaded or sent about you).
   updates: { autoCheck: true },
   // Daily history (history.json, on this computer only): days older than keepDays are removed.
@@ -183,6 +185,7 @@ function normalize(input) {
       showSnooze: bool(g('fullScreen').showSnooze, d.fullScreen.showSnooze),
     },
     startAtLogin: bool(i.startAtLogin, d.startAtLogin),
+    tray: { countdown: bool(g('tray').countdown, d.tray.countdown) },
     updates: { autoCheck: bool(g('updates').autoCheck, d.updates.autoCheck) },
     history: { keepDays: nearest(KEEP_DAYS, num(g('history').keepDays, d.history.keepDays, 1, 100000)) },
   };
