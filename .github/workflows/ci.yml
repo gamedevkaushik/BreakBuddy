@@ -80,6 +80,7 @@ jobs:
         run: |
           mkdir -p /tmp/bbtest
           code=0
+          npx install-electron --no  # Electron no longer downloads itself on npm ci; not part of the 180 s
           timeout 180 xvfb-run -a npx electron --no-sandbox --disable-gpu . || code=$?
           cat /tmp/bbtest/report.json || echo "no report (exit $code)"
           exit $code

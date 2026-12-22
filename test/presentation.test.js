@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { presentation, TEST_MAX_SEC } = require('../src/presentation');
+const { presentation, headsUpCard, TEST_MAX_SEC, HEADS_UP_SEC } = require('../src/presentation');
 const { normalize } = require('../src/settings');
 
 const cfg = (fullScreen = {}, reminders = {}) => normalize({ fullScreen, reminders });
@@ -59,4 +59,23 @@ test('full-screen settings are validated', () => {
   assert.equal(n.fullScreen.mode, 'cover');
   assert.deepEqual(n.fullScreen.kinds, { cycle: true, eyes: true, long: true, meal: false });
   assert.equal(n.fullScreen.showDone, true);
+});
+
+test('a full-screen break is announced, unless switched off or a sample', () => {
+  assert.equal(presentation(move, cfg({ enabled: true })).headsUpSec, HEADS_UP_SEC);
+  assert.equal(presentation(move, cfg({ enabled: true, headsUp: false })).headsUpSec, 0);
+  assert.equal(presentation({ ...move, test: true }, cfg({ enabled: true })).headsUpSec, 0);
+  assert.equal(presentation(move, cfg()).headsUpSec, undefined); // a pop-up needs none
+});
+
+test('the announced break can be delayed; when there are no early exits, only once', () => {
+  const choices = (fs, r) => headsUpCard(r, presentation(r, cfg({ enabled: true, ...fs })), 0).choices.map((c) => c.action);
+  const again = { ...move, snoozed: true };
+  assert.deepEqual(choices({}, again), ['start', 'snooze']);
+  for (const strict of [{ mode: 'lock' }, { showSnooze: false }]) {
+    assert.deepEqual(choices(strict, move), ['start', 'snooze']);
+    assert.deepEqual(choices(strict, again), ['start']);
+  }
+  const card = headsUpCard(move, presentation(move, cfg({ enabled: true })), 123);
+  assert.deepEqual([card.title, card.until, card.mini, card.sticky], ['Movement break', 123, true, true]);
 });

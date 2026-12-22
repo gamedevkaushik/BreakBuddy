@@ -6,6 +6,7 @@ const {
   BrowserWindow,
   Menu,
   dialog,
+  globalShortcut,
   Notification,
   Tray,
   ipcMain,
@@ -18,13 +19,14 @@ const {
 } = require('electron');
 
 const { Scheduler, PLACES, EYES_TOO, fmtMin, breakCopy } = require('./scheduler');
-const { movesFor, tipsFor } = require('./content');
-const { SettingsStore, DEFAULTS, SETUPS, normalize } = require('./settings');
+const { MOVES, tipsFor, moveAt } = require('./content');
+const { SettingsStore, DEFAULTS, SETUPS, SNOOZE_CHOICES, normalize } = require('./settings');
+const { ACTIONS } = require('./shortcuts');
 const { PACES, paceOf, applyPace } = require('./pace');
 const { HistoryStore, TodayStore, addDay, report } = require('./history');
 const { applyStartAtLogin } = require('./autostart');
 const { enqueue, slot } = require('./popupQueue');
-const { presentation, EMERGENCY_HOLD_MS } = require('./presentation');
+const { presentation, headsUpCard, EMERGENCY_HOLD_MS } = require('./presentation');
 const { RELEASES_API, RELEASES_PAGE, DAY_MS, newerRelease, safeReleaseUrl, checkDue } = require('./updates');
 const { CallDetector, withoutIgnored } = require('./calls');
 const { createProbe } = require('./callProbe');
@@ -59,6 +61,8 @@ let popupWin = null;
 let popupReady = false;
 let popupQueue = [];
 let currentReminder = null;
+let popupCard = null; // what the pop-up window shows: the current reminder, the heads-up before its full-screen break, or a note
+let popupAnchor = null; // where the pop-up's bottom right corner is: { display, right, bottom }
 // Calls and meetings (see calls.js). The self-test feeds made-up samples and starts and ends calls at once.
 const callDetector = new CallDetector(SELFTEST ? { startSec: 0, endSec: 0 } : undefined);
 let callProbe = null;
@@ -170,6 +174,7 @@ function callsChanged() {
 function clearScreenForCall() {
   popupQueue = [];
   currentReminder = null;
+  clearHeadsUp();
   if (popupWin && !popupWin.isDestroyed()) popupWin.hide();
   closeBreakWindows();
 }
@@ -367,21 +372,28 @@ function showReminder(reminder) {
   const pres = presentation(reminder, store.data);
   if (pres.notify) showNotification(reminder);
   // Pop-ups and full-screen breaks share one queue: one reminder on screen at a time.
-  if (pres.popup || pres.fullScreen) {
-    const next = enqueue(popupQueue, currentReminder, reminder);
-    popupQueue = next.queue;
-    if (next.replaceCurrent) {
-      currentReminder = reminder;
-      present(reminder);
-    } else if (!currentReminder) {
-      nextPopup();
-    }
+  if (pres.popup || pres.fullScreen) queueReminder(reminder);
+}
+
+function queueReminder(reminder) {
+  const next = enqueue(popupQueue, currentReminder, reminder);
+  popupQueue = next.queue;
+  if (next.replaceCurrent) {
+    currentReminder = reminder;
+    present(reminder);
+  } else if (!currentReminder) {
+    nextPopup();
   }
 }
 
 /** Put a reminder on screen: the corner pop-up, or a full-screen break. */
 function present(reminder) {
   const pres = presentation(reminder, store.data);
+  if (headsUp && headsUp.reminder !== reminder) clearHeadsUp();
+  if (pres.headsUpSec && !announced.has(reminder)) {
+    showHeadsUp(reminder, pres);
+    return;
+  }
   scheduler.shown(reminder, new Date()); // a break starts now, and lasts until it's answered
   if (pres.fullScreen) {
     if (popupWin && !popupWin.isDestroyed()) popupWin.hide();
@@ -392,6 +404,43 @@ function present(reminder) {
   ensurePopup();
   if (popupReady) sendToPopup(reminder);
 }
+
+// ------------------------------------------- heads-up before a full-screen break
+
+let headsUp = null; // { reminder, card, timer }: the break it announces hasn't started, so the scheduler still waits
+let headsUpSec = null; // the self-test's shorter one
+const announced = new WeakSet(); // reminders whose heads-up is over: these go on screen
+
+function showHeadsUp(reminder, pres) {
+  closeBreakWindows();
+  if (!headsUp) {
+    const ms = (headsUpSec || pres.headsUpSec) * 1000;
+    headsUp = { reminder, card: headsUpCard(reminder, pres, Date.now() + ms), timer: setTimeout(startAnnounced, ms) };
+  }
+  ensurePopup();
+  if (popupReady) sendToPopup(headsUp.card);
+}
+
+/** Its time is up, or "Start now". */
+function startAnnounced() {
+  if (!headsUp) return;
+  const { reminder } = headsUp;
+  clearHeadsUp();
+  announced.add(reminder);
+  if (currentReminder === reminder) present(reminder);
+}
+
+function clearHeadsUp() {
+  if (headsUp) clearTimeout(headsUp.timer);
+  headsUp = null;
+}
+
+/** Paused, or a break taken meanwhile: a break that was only announced doesn't start. */
+function dropAnnounced() {
+  if (headsUp) nextPopup();
+}
+
+ipcMain.on('popup:start', () => startAnnounced());
 
 /** Seconds this break has been going on: its timer carries on when the pop-up comes back (after a sample). */
 function breakElapsed(reminder) {
@@ -428,6 +477,7 @@ function showFullScreen(reminder, pres) {
       skipTaskbar: true,
       alwaysOnTop: true,
       hasShadow: false,
+      roundedCorners: false, // or the desktop shows in the corners
       enableLargerThanScreen: true,
       backgroundColor: '#0f131a',
       title: 'BreakBuddy break',
@@ -451,6 +501,7 @@ function showFullScreen(reminder, pres) {
         primary,
         sound: primary && store.data.reminders.sound,
         endsAt,
+        snooze: snoozeOffer(reminder),
         holdMs: EMERGENCY_HOLD_MS,
       });
       win.setBounds(display.bounds);
@@ -508,14 +559,36 @@ function showNotification(reminder) {
     timeoutType: reminder.sticky ? 'never' : 'default',
   });
   n.on('click', () => openSettings());
+  // macOS can refuse to show it (notifications not allowed): then the pop-up does, or nobody would know.
+  n.on('failed', (_e, error) => {
+    console.warn('Notification not shown:', error);
+    notificationFailed(reminder);
+  });
   n.show();
+}
+
+function notificationFailed(reminder) {
+  const pres = presentation(reminder, store.data);
+  if (!pres.popup && !pres.fullScreen && !scheduler.inCall()) queueReminder(reminder); // else it's on screen already
+}
+
+/** One line in the pop-up window for a moment, with nothing to answer. Never in the way of a reminder. */
+function showNote(title) {
+  if (currentReminder) return;
+  const card = { kind: 'note', mini: true, sticky: true, title, lines: [], choices: [] };
+  popupCard = card;
+  ensurePopup();
+  if (popupReady) sendToPopup(card);
+  setTimeout(() => {
+    if (popupCard === card && !currentReminder && popupWin && !popupWin.isDestroyed()) popupWin.hide();
+  }, 2500);
 }
 
 function ensurePopup() {
   if (popupWin && !popupWin.isDestroyed()) return popupWin;
   popupReady = false;
   popupWin = new BrowserWindow({
-    width: 380,
+    width: 412,
     height: 200,
     show: false,
     frame: false,
@@ -542,12 +615,14 @@ function ensurePopup() {
   popupWin.webContents.once('did-finish-load', () => {
     popupReady = true;
     if (currentReminder) present(currentReminder);
+    else if (popupCard && popupCard.kind === 'note') sendToPopup(popupCard);
   });
+  popupWin.on('moved', keepAnchor); // dragged away: it stays there when it gets taller or shorter
   popupWin.on('closed', () => {
     popupWin = null;
     popupReady = false;
     // Closed with the keyboard (Cmd+W, Alt+F4) instead of a button: the same as Done.
-    if (quitting || !currentReminder || breakWins.length) return;
+    if (quitting || !currentReminder || breakWins.length || headsUp) return; // the heads-up is gone, its break still comes
     if (currentReminder.mini && currentReminder.sticky && !currentReminder.test) {
       present(currentReminder); // closing it doesn't say whether you sit or stand
       return;
@@ -558,18 +633,44 @@ function ensurePopup() {
   return popupWin;
 }
 
+/** Where a new pop-up goes: the bottom right of the display you're using (the one with the mouse), or always the main one. */
+function setAnchor() {
+  const display = store.data.reminders.screen === 'main' ? screen.getPrimaryDisplay() : screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  const { workArea } = display;
+  popupAnchor = { display: display.id, right: workArea.x + workArea.width - 16, bottom: workArea.y + workArea.height - 16 };
+}
+
+function keepAnchor() {
+  if (!popupWin || popupWin.isDestroyed() || !popupAnchor) return;
+  const b = popupWin.getBounds();
+  popupAnchor = { display: screen.getDisplayMatching(b).id, right: b.x + b.width, bottom: b.y + b.height };
+}
+
 function placePopup(height) {
   if (!popupWin || popupWin.isDestroyed()) return;
-  const { workArea } = screen.getPrimaryDisplay();
-  const mini = Boolean(currentReminder && currentReminder.mini);
+  if (!popupAnchor || !screen.getAllDisplays().some((d) => d.id === popupAnchor.display)) setAnchor(); // or that display was unplugged
+  const { workArea } = screen.getAllDisplays().find((d) => d.id === popupAnchor.display);
+  const mini = Boolean(popupCard && popupCard.mini);
   // Fonts differ: Linux's default needs more room for "Where are you working today?".
-  const w = !mini ? 380 : currentReminder.kind === 'place' ? 300 : 250;
-  const h = Math.max(mini ? 60 : 150, Math.min(420, Math.round(height)));
-  popupWin.setBounds({ x: workArea.x + workArea.width - w - 16, y: workArea.y + workArea.height - h - 16, width: w, height: h });
+  const w = !mini ? 412 : ['place', 'note'].includes(popupCard.kind) ? 300 : 250;
+  const h = Math.max(mini ? 34 : 150, Math.min(420, Math.round(height)));
+  const x = Math.max(workArea.x, Math.min(popupAnchor.right, workArea.x + workArea.width) - w);
+  const y = Math.max(workArea.y, Math.min(popupAnchor.bottom, workArea.y + workArea.height) - h);
+  popupWin.setBounds({ x, y, width: w, height: h });
+  // Windows sizes a window for the display it comes from: once more when it moved to one with another scale.
+  const now = popupWin.getBounds();
+  if (process.platform === 'win32' && (now.width !== w || now.height !== h)) popupWin.setBounds({ x, y, width: w, height: h });
+}
+
+/** The Snooze button's time, and the other choices behind its arrow. */
+function snoozeOffer(reminder) {
+  return { min: reminder.snoozeMin || store.data.reminders.snoozeMin, choices: SNOOZE_CHOICES };
 }
 
 function sendToPopup(reminder) {
-  popupWin.webContents.send('popup:show', { reminder, sound: store.data.reminders.sound && !reminder.mini, elapsedSec: breakElapsed(reminder) });
+  popupCard = reminder;
+  setAnchor();
+  popupWin.webContents.send('popup:show', { reminder, sound: store.data.reminders.sound && !reminder.mini, elapsedSec: breakElapsed(reminder), snooze: snoozeOffer(reminder) });
   placePopup(reminder.mini ? 60 : 200);
   popupWin.showInactive();
 }
@@ -577,6 +678,7 @@ function sendToPopup(reminder) {
 function nextPopup() {
   currentReminder = popupQueue.shift() || null;
   if (!currentReminder) {
+    clearHeadsUp();
     if (popupWin && !popupWin.isDestroyed()) popupWin.hide();
     closeBreakWindows();
     return;
@@ -629,6 +731,56 @@ ipcMain.on('popup:place', (_e, setup) => {
   afterAnswer();
 });
 ipcMain.on('popup:resize', (_e, height) => placePopup(Number(height) || 200));
+
+// -------------------------------------------------------- keyboard shortcuts
+
+let shortcutState = {}; // per action: 'on', 'taken' (another app has these keys), 'same' (as another action's) or 'off'
+let shortcutsHeld = false; // while new keys are being typed in Settings
+
+const SHORTCUTS = {
+  pause: () => {
+    if (scheduler.isPaused()) resumeReminders();
+    else pauseFor(30);
+    showNote(scheduler.isPaused() ? 'Reminders paused for 30 minutes' : 'Reminders are back on');
+  },
+  done: () => pressButton('done'),
+  snooze: () => pressButton('snooze'),
+};
+
+function applyShortcuts() {
+  globalShortcut.unregisterAll();
+  const { enabled, ...keys } = store.data.shortcuts;
+  const used = new Set();
+  shortcutState = {};
+  for (const action of ACTIONS) {
+    const key = keys[action];
+    if (!enabled || !key || shortcutsHeld) shortcutState[action] = 'off';
+    else if (used.has(key)) shortcutState[action] = 'same';
+    else {
+      used.add(key);
+      let ok = false;
+      try {
+        ok = globalShortcut.register(key, SHORTCUTS[action]);
+      } catch {
+        /* a key this system doesn't know */
+      }
+      shortcutState[action] = ok ? 'on' : 'taken';
+    }
+  }
+}
+
+/** Done or Snooze from the keyboard: the page clicks its own button, so one that is hidden can't be pressed. */
+function pressButton(name) {
+  const main = breakWins.find((b) => b.primary);
+  const win = main ? main.win : popupWin;
+  if (currentReminder && win && !win.isDestroyed() && win.isVisible()) win.webContents.send('button:press', name);
+}
+
+ipcMain.handle('shortcuts:info', () => shortcutState);
+ipcMain.on('shortcuts:hold', (_e, held) => {
+  shortcutsHeld = held === true;
+  applyShortcuts();
+});
 
 // --------------------------------------------------------------------- tray
 
@@ -736,7 +888,13 @@ function switchSetup(setup) {
 
 function pauseFor(minutes) {
   keepInStep(() => scheduler.pause(new Date(Date.now() + minutes * 60000), new Date()));
+  dropAnnounced();
   refreshTray();
+}
+
+function resumeReminders() {
+  scheduler.resume(new Date());
+  tick(); // updates the mode (no longer 'paused') and the tray
 }
 
 function todayMoves(s) {
@@ -810,16 +968,14 @@ function buildMenu() {
       label: 'I just took a break',
       click: () => {
         keepInStep(() => scheduler.tookBreak(new Date()));
+        dropAnnounced();
         refreshTray();
       },
     },
     paused
       ? {
           label: 'Resume reminders',
-          click: () => {
-            scheduler.resume(new Date());
-            tick(); // updates the mode (no longer 'paused') and the tray
-          },
+          click: () => resumeReminders(),
         }
       : {
           label: 'Pause',
@@ -831,6 +987,7 @@ function buildMenu() {
               label: 'Until the end of this session',
               click: () => {
                 keepInStep(() => scheduler.pauseForSession(new Date()));
+                dropAnnounced();
                 refreshTray();
               },
             },
@@ -884,6 +1041,10 @@ function openSettings(tab) {
   settingsWin = pageWindow('settings.html', { width: 760, height: 760, title: 'BreakBuddy Settings' }, tab ? { query: { tab } } : undefined);
   settingsWin.on('closed', () => {
     settingsWin = null;
+    if (shortcutsHeld) {
+      shortcutsHeld = false; // closed while typing new keys
+      applyShortcuts();
+    }
   });
 }
 
@@ -935,24 +1096,25 @@ function pageWindow(file, options, load) {
 /** "Try one" in Settings: a sample of each reminder, worded for the current setup. */
 function sampleReminder(kind) {
   const c = store.data;
-  const move = movesFor(c.setup)[0];
+  const move = moveAt(c, 0);
   const tip = tipsFor(c.setup).find((t) => t.startsWith('Posture')) || tipsFor(c.setup)[0];
-  let cycleBreak = { kind: 'move', title: `Move for ${c.sitStand.moveMin} minutes`, lines: [move, 'Then lower the desk and sit.'], sticky: false, countdownSec: c.sitStand.moveMin * 60 };
+  let cycleBreak = { kind: 'move', title: `Move for ${c.sitStand.moveMin} minutes`, lines: [move.text, 'Then lower the desk and sit.'], sticky: false, countdownSec: c.sitStand.moveMin * 60, pic: move.pic };
   if (c.setup !== 'sitStand') {
     const { breakMin } = c.cycles[c.setup];
     const text = breakCopy(c.setup, breakMin);
     cycleBreak = {
       kind: c.setup === 'standOnly' ? 'rest' : 'move',
       title: text.title,
-      lines: [text.before, move, c.eyes.enabled && c.eyes.combine && EYES_TOO, text.after].filter(Boolean),
+      lines: [text.before, move.text, c.eyes.enabled && c.eyes.combine && EYES_TOO, text.after].filter(Boolean),
       sticky: false,
       countdownSec: breakMin * 60,
+      pic: move.pic,
     };
   }
   const samples = {
     stand: { kind, title: 'Time to stand', lines: [`Raise the desk and stand for ${c.sitStand.standMin} minutes.`, EYES_TOO], sticky: true },
     move: cycleBreak,
-    eyes: { kind, title: '20-20-20 eye break', lines: ['Look at something about 6 m (20 ft) away for 20 seconds.', tip], sticky: false, countdownSec: 20 },
+    eyes: { kind, title: '20-20-20 eye break', lines: ['Look at something about 6 m (20 ft) away for 20 seconds.', tip], sticky: false, countdownSec: 20, pic: 'look-far' },
     long: { kind, title: `Long break: ${c.longBreak.durationMin} minutes`, lines: ['Leave the desk: walk (outside if you can), drink water, look far away.'], sticky: true, countdownSec: c.longBreak.durationMin * 60 },
     meal: { kind, title: `${(c.meals[0] && c.meals[0].label) || 'Meal'} break`, lines: ['Step away from the desk for 30 minutes or more.'], sticky: true },
     water: { kind, title: 'Drink some water', lines: [`Your goal is ${c.water.goal} glasses today.`, 'Keep a glass or bottle on the desk to make it easy.'], sticky: false, doneLabel: 'Drank a glass', snoozeMin: 15 },
@@ -978,6 +1140,7 @@ ipcMain.handle('settings:get', () => ({
   updates: updateState(),
   defaults: DEFAULTS,
   paces: PACES,
+  moves: MOVES,
   platform: process.platform,
   version: app.getVersion(),
   isPackaged: app.isPackaged,
@@ -992,6 +1155,7 @@ ipcMain.handle('settings:save', (e, next) => {
   keepInStep(() => scheduler.updateSettings(saved, new Date()));
   if (saved.setup !== before) dropCyclePopups();
   applyStartAtLogin(app, saved.startAtLogin);
+  applyShortcuts();
   if (settingsWin && !settingsWin.isDestroyed() && e.sender !== settingsWin.webContents) pushSettingsToWindow(saved); // from the welcome window
   lastMode = 'active';
   tick();
@@ -1047,6 +1211,7 @@ app.whenReady().then(() => {
   powerMonitor.on('shutdown', () => saveHistory(new Date(), true));
 
   createTray();
+  applyShortcuts();
   tick();
   if (!SELFTEST) timer = setInterval(tick, TICK_MS); // the self-test ticks by hand, or one lands in the middle of a step
 
@@ -1380,7 +1545,7 @@ function readBreak() {
   if (!main || main.win.isDestroyed()) return Promise.resolve(null);
   return main.win.webContents.executeJavaScript(
     `(() => { const h = (id) => document.getElementById(id).hidden;
-      return { done: !h('done'), snooze: !h('snooze'), keep: !h('keep'), emergency: !h('emergency'),
+      return { done: !h('done'), snooze: !h('snoozeBox'), keep: !h('keep'), emergency: !h('emergency'),
         title: document.getElementById('title').textContent, note: document.getElementById('note').textContent }; })()`,
   );
 }
@@ -1402,7 +1567,7 @@ function selfTestFullScreen(step, shots) {
   };
   const main = () => breakWins.find((b) => b.primary);
 
-  setFs({ enabled: true, mode: 'cover', showDone: false, showSnooze: false });
+  setFs({ enabled: true, mode: 'cover', showDone: false, showSnooze: false, headsUp: false }); // selfTestHeadsUp has that
   showReminder(move);
   return wait(1500)
     .then(readBreak)
@@ -1459,11 +1624,205 @@ function selfTestFullScreen(step, shots) {
       step('full screen: Done ends it', () => {
         if (breakWins.length) throw new Error('still on screen');
       });
-      setFs({ enabled: false });
+      setFs({ enabled: false, headsUp: true });
     });
 }
 
-/** History: a real Done click is recorded, today.json restores, a finished day reaches history.json, Settings shows it, Clear empties it. */
+const inPopup = (code) => popupWin.webContents.executeJavaScript(`(() => { ${code} })()`);
+const inSettings = (code) => settingsWin.webContents.executeJavaScript(`(() => { ${code} })()`);
+
+/** The pop-up: the movement's picture, where it opens, Snooze with a choice of times, and the time set in Settings. */
+async function selfTestPopup(step, shots) {
+  const st = scheduler.state;
+  const fits = `const c = document.getElementById('card'); return { fits: c.scrollWidth <= innerWidth && c.scrollHeight <= innerHeight, `;
+  const bringUp = async () => {
+    scheduler.reset(new Date(), true);
+    st.snoozed = [];
+    scheduler.setPosture('stand', new Date());
+    st.phaseDue = new Date(Date.now() - 1000);
+    tick();
+    await wait(700);
+  };
+  switchSetup('sitStand');
+  await bringUp();
+  const pic = await inPopup(`const p = document.getElementById('pic'); ${fits} shown: !p.hidden && p.naturalWidth > 0, src: p.src.split('/').pop() };`);
+  await capture(popupWin, 'popup-picture', shots);
+  const before = popupWin.getBounds();
+  const { workArea } = screen.getDisplayNearestPoint(screen.getCursorScreenPoint());
+  step('pop-up: the movement has its picture', () => {
+    if (!pic.shown || !pic.fits || pic.src !== `${currentReminder.pic}.svg`) throw new Error(JSON.stringify({ pic, want: currentReminder.pic }));
+  });
+  step("pop-up: in the corner of the screen you're using", () => {
+    if (before.x + before.width !== workArea.x + workArea.width - 16 || before.y + before.height !== workArea.y + workArea.height - 16) throw new Error(JSON.stringify({ before, workArea }));
+  });
+  const row = await inPopup(`document.getElementById('more').click(); const r = document.getElementById('snoozeRow'); return [...r.querySelectorAll('button')].map((b) => b.textContent);`);
+  await wait(300);
+  const opened = await inPopup(`${fits} open: !document.getElementById('snoozeRow').hidden };`);
+  const after = popupWin.getBounds();
+  await capture(popupWin, 'popup-snooze', shots);
+  await inPopup(`document.querySelector('#snoozeRow [data-min="30"]').click();`);
+  await wait(200);
+  step('pop-up: snooze for 30 minutes', () => {
+    if (row.join() !== '5 min,10 min,15 min,30 min' || !opened.open || !opened.fits) throw new Error(JSON.stringify({ row, opened }));
+    if (after.y + after.height !== before.y + before.height || after.height <= before.height) throw new Error(JSON.stringify({ before, after }));
+    const s = st.snoozed[0];
+    if (!s || s.reminder.kind !== 'move' || Math.abs((s.due - Date.now()) / 60000 - 30) > 0.1 || currentReminder) throw new Error(JSON.stringify(st.snoozed));
+    if (scheduler.posture() !== 'stand') throw new Error(`posture ${scheduler.posture()}`);
+  });
+  openSettings('reminders');
+  await wait(400);
+  await inSettings(`const s = document.querySelector('[data-path="reminders.snoozeMin"]'); s.value = '10'; s.dispatchEvent(new Event('input'));`);
+  await waitUntil(() => store.data.reminders.snoozeMin === 10);
+  await bringUp();
+  const label = await inPopup(`const b = document.getElementById('snooze'); const text = b.textContent; b.click(); return text;`);
+  await wait(200);
+  step('pop-up: the Snooze time from Settings', () => {
+    const s = st.snoozed[0];
+    if (label !== 'Snooze 10 min' || !s || Math.abs((s.due - Date.now()) / 60000 - 10) > 0.1) throw new Error(`${label} ${JSON.stringify(st.snoozed)}`);
+  });
+  const setStyle = (style) => scheduler.updateSettings(store.save({ ...store.data, reminders: { ...store.data.reminders, snoozeMin: 5, style } }), new Date());
+  setStyle('notification');
+  notificationFailed(sampleReminder('stand'));
+  await wait(500);
+  const instead = popupWin.isVisible() && currentReminder && currentReminder.kind;
+  await inPopup(`document.getElementById('done').click();`);
+  await wait(200);
+  setStyle('popup');
+  step('pop-up: shown when the system refuses a notification', () => {
+    if (instead !== 'stand' || currentReminder) throw new Error(`${instead}, ${currentReminder && currentReminder.kind}`);
+  });
+  st.snoozed = [];
+  scheduler.reset(new Date(), true);
+}
+
+/** Before a full-screen break: the small pop-up, "Start now", the delay (once, without early exits), its own end, and a pause. */
+async function selfTestHeadsUp(step, shots) {
+  const normal = store.data;
+  const st = scheduler.state;
+  const setFs = (fs) => scheduler.updateSettings(store.save({ ...store.data, fullScreen: { ...store.data.fullScreen, ...fs } }), new Date());
+  const bringUp = async (snoozed) => {
+    scheduler.reset(new Date(), true);
+    st.lastLong = new Date(Date.now() - 500 * 60000);
+    if (snoozed) st.snoozed[0].due = new Date(Date.now() - 1000);
+    tick();
+    await wait(600);
+    return inPopup(`return { title: document.getElementById('title').textContent, info: document.getElementById('info').textContent,
+      buttons: [...document.querySelectorAll('#choices button')].map((b) => b.textContent), fits: document.getElementById('card').scrollWidth <= innerWidth && document.getElementById('card').scrollHeight <= innerHeight };`);
+  };
+  const press = (choice) => inPopup(`document.querySelector('[data-choice="${choice}"]').click();`).then(() => wait(700));
+  switchSetup('sitStand');
+  st.snoozed = [];
+  setFs({ enabled: true, mode: 'cover', kinds: { cycle: true, eyes: true, long: true, meal: true }, showDone: true, showSnooze: false, headsUp: true });
+  const first = await bringUp();
+  const waiting = [popupWin.isVisible(), breakWins.length, scheduler.onBreak(), popupWin.getSize()[1] < 100];
+  await capture(popupWin, 'popup-heads-up', shots);
+  step('heads-up: a small pop-up first, the break has not started', () => {
+    if (first.title !== 'Long break' || !/^in 0:(2\d|30)$/.test(first.info) || first.buttons.join() !== 'Start now,In 5 min' || !first.fits) throw new Error(JSON.stringify(first));
+    if (waiting.join() !== 'true,0,false,true') throw new Error(waiting.join());
+  });
+  await press('snooze');
+  const delayed = [popupWin.isVisible(), st.snoozed.length, breakWins.length, headsUp];
+  const second = await bringUp(true);
+  await press('start');
+  const started = [breakWins.length > 0, scheduler.onBreak(), popupWin.isVisible()];
+  step('heads-up: delayed once, then Start now', () => {
+    if (delayed.join() !== 'false,1,0,') throw new Error(delayed.join());
+    if (second.buttons.join() !== 'Start now') throw new Error(JSON.stringify(second));
+    if (started.join() !== 'true,true,false') throw new Error(started.join());
+  });
+  SHORTCUTS.done();
+  await wait(400);
+  step('shortcuts: Done ends the full-screen break', () => {
+    if (breakWins.length || currentReminder || scheduler.onBreak()) throw new Error('still on screen');
+  });
+  headsUpSec = 1;
+  await bringUp();
+  await wait(1200);
+  const byItself = breakWins.length;
+  scheduler.recordResponse(currentReminder, 'done');
+  afterAnswer();
+  scheduler.reset(new Date(), true);
+  st.lastEye = new Date(Date.now() - 500 * 60000);
+  tick(); // an eye break: nothing waits for its answer
+  await wait(300);
+  const announcedEyes = headsUp && headsUp.reminder.kind;
+  pauseFor(30);
+  await wait(1200);
+  step('heads-up: the break comes by itself, and not after a pause', () => {
+    if (!byItself) throw new Error('no break');
+    if (announcedEyes !== 'eyes' || breakWins.length || popupWin.isVisible() || currentReminder) throw new Error(`${announcedEyes}, ${breakWins.length} windows`);
+  });
+  headsUpSec = null;
+  resumeReminders();
+  scheduler.updateSettings(store.save(normal), new Date());
+  st.snoozed = [];
+  scheduler.reset(new Date(), true);
+}
+
+/** Your own movements and the built-in ones, in Settings; keyboard shortcuts: typed in Settings, registered, and what they do. */
+async function selfTestMovesAndKeys(step, shots) {
+  const normal = store.data;
+  openSettings('breaks');
+  await wait(500);
+  const list = await inSettings(`document.getElementById('moveText').value = '  Band pulls:  15 times '; document.querySelector('#addMove button').click();
+    document.querySelector('#moveList [value="squats"]').click(); document.getElementById('builtIn').open = true;
+    document.getElementById('ownMoves').scrollIntoView(); scrollBy(0, -110);
+    return { summary: document.querySelector('#builtIn summary').textContent, own: document.getElementById('ownMoves').textContent, pictures: document.querySelectorAll('#moveList img').length };`);
+  await waitUntil(() => store.data.moves.own.length === 1);
+  await wait(400);
+  await capture(settingsWin, 'settings-moves', shots);
+  showReminder(sampleReminder('move'));
+  await wait(600);
+  const sample = await inPopup(`return { lines: document.getElementById('lines').textContent, pic: !document.getElementById('pic').hidden };`);
+  await inPopup(`document.getElementById('done').click();`);
+  step('movements: yours is added and suggested, a built-in one is off', () => {
+    if (JSON.stringify(store.data.moves) !== JSON.stringify({ own: [{ text: 'Band pulls: 15 times', place: 'all' }], hidden: ['squats'] })) throw new Error(JSON.stringify(store.data.moves));
+    if (!/^Built-in movements: \d+ of \d+ in use$/.test(list.summary) || !list.own.includes('Every place') || list.pictures < 15) throw new Error(JSON.stringify(list));
+    if (!sample.lines.includes('Band pulls: 15 times') || sample.pic) throw new Error(JSON.stringify(sample));
+  });
+  openSettings('general');
+  await wait(300);
+  // Unusual keys, so they are free on any computer that runs this.
+  const keys = { pause: 'F13', done: 'F14', snooze: 'F13' };
+  await inSettings(`document.querySelector('[data-path="shortcuts.enabled"]').click(); return true;`);
+  await waitUntil(() => store.data.shortcuts.enabled);
+  for (const [action, code] of Object.entries(keys)) {
+    await inSettings(`const i = document.querySelector('[data-keys="${action}"]'); i.dispatchEvent(new Event('focus'));
+      i.dispatchEvent(new KeyboardEvent('keydown', { key: '${code}', code: '${code}', ctrlKey: true, altKey: true })); i.dispatchEvent(new Event('blur')); return true;`);
+  }
+  await waitUntil(() => store.data.shortcuts.snooze === 'Control+Alt+F13');
+  await wait(400);
+  const noted = await inSettings(`document.querySelector('.keys').scrollIntoView({ block: 'center' });
+    return { shown: document.querySelector('[data-keys="done"]').value, notes: [...document.querySelectorAll('[data-keys-note]')].map((n) => n.textContent) };`);
+  await wait(200);
+  await capture(settingsWin, 'settings-shortcuts', shots);
+  step('shortcuts: typed in Settings, and two the same are noticed', () => {
+    if (store.data.shortcuts.done !== 'Control+Alt+F14' || noted.shown !== (isMac ? '⌃⌥F14' : 'Ctrl+Alt+F14') || noted.notes[2] !== 'Same as another one here') throw new Error(JSON.stringify({ noted, saved: store.data.shortcuts }));
+    if (process.platform !== 'linux' && (shortcutState.pause !== 'on' || !globalShortcut.isRegistered('Control+Alt+F14'))) throw new Error(JSON.stringify(shortcutState));
+  });
+  SHORTCUTS.pause();
+  await wait(500);
+  const paused = [scheduler.isPaused(), popupWin.isVisible(), await inPopup(`return document.getElementById('title').textContent;`)];
+  await capture(popupWin, 'popup-note', shots);
+  SHORTCUTS.pause();
+  showReminder(sampleReminder('stand'));
+  await wait(600);
+  const shown = popupWin.isVisible() && currentReminder.kind;
+  SHORTCUTS.done();
+  await wait(300);
+  step('shortcuts: pause says so, Done presses the button', () => {
+    if (paused.join() !== 'true,true,Reminders paused for 30 minutes' || scheduler.isPaused()) throw new Error(paused.join());
+    if (shown !== 'stand' || currentReminder) throw new Error(`${shown}, then ${currentReminder && currentReminder.kind}`);
+  });
+  const saved = store.save(normal);
+  scheduler.updateSettings(saved, new Date());
+  pushSettingsToWindow(saved);
+  applyShortcuts();
+  step('shortcuts: off lets the keys go', () => {
+    if (globalShortcut.isRegistered('Control+Alt+F14')) throw new Error('still taken');
+  });
+}
+
 /** Water: a goal set in Settings, the real reminder in the pop-up, its "Drank a glass", and the tray item. */
 async function selfTestWater(step, shots) {
   openSettings('breaks');
@@ -1892,6 +2251,7 @@ async function selfTestCalls(step, shots) {
   selfTestRealProbe = real;
 }
 
+/** History: a real Done click is recorded, today.json restores, a finished day reaches history.json, Settings shows it, Clear empties it. */
 async function selfTestHistory(step, shots) {
   const fs = require('fs');
   const dir = app.getPath('userData');
@@ -1995,8 +2355,29 @@ async function selfTestHistory(step, shots) {
   });
 }
 
+/** BREAKBUDDY_SELFTEST_PARTS=popup,calls runs only those (after the start every run has), so two halves can run side by side. */
+const SELFTEST_PARTS = [
+  ['setups', (step, shots) => SELFTEST_SETUPS.reduce((p, t) => p.then(() => selfTestSetup(t, step, shots)), Promise.resolve())],
+  ['tabs', (step, shots) => SELFTEST_TABS.reduce((p, tab) => p.then(() => selfTestTab(tab, step, shots)), Promise.resolve())],
+  ['pace', selfTestPace],
+  ['welcome', selfTestWelcome],
+  ['tray', selfTestTray],
+  ['places', selfTestPlaces],
+  ['update', selfTestUpdate],
+  ['fullscreen', selfTestFullScreen],
+  ['popup', selfTestPopup],
+  ['headsup', selfTestHeadsUp],
+  ['moves', selfTestMovesAndKeys],
+  ['water', selfTestWater],
+  ['break', selfTestBreak],
+  ['every', selfTestEveryReminder],
+  ['calls', selfTestCalls],
+  ['history', selfTestHistory],
+];
+
 function runSelfTest() {
   const fs = require('fs');
+  const only = process.env.BREAKBUDDY_SELFTEST_PARTS && process.env.BREAKBUDDY_SELFTEST_PARTS.split(',');
   const report = { ok: false, steps: [] };
   let finished = false;
   const finish = (shots) => {
@@ -2011,11 +2392,11 @@ function runSelfTest() {
     app.exit(report.ok ? 0 : 1);
   };
   const shots = [];
-  // Never hang: whatever is still pending after 90 s fails the test.
+  // Never hang: whatever is still pending after 2 minutes fails the test.
   setTimeout(() => {
-    report.steps.push({ name: 'finished within 90 s', ok: false, error: 'self-test timed out' });
+    report.steps.push({ name: 'finished within 2 minutes', ok: false, error: 'self-test timed out' });
     finish(shots);
-  }, 90000).unref();
+  }, 120000).unref();
   const step = (name, fn) => {
     try {
       fn();
@@ -2066,19 +2447,7 @@ function runSelfTest() {
         });
       })
       .then(() => capture(settingsWin, 'settings-top-home', shots))
-      .then(() => SELFTEST_SETUPS.reduce((p, t) => p.then(() => selfTestSetup(t, step, shots)), Promise.resolve()))
-      .then(() => SELFTEST_TABS.reduce((p, tab) => p.then(() => selfTestTab(tab, step, shots)), Promise.resolve()))
-      .then(() => selfTestPace(step, shots))
-      .then(() => selfTestWelcome(step, shots))
-      .then(() => selfTestTray(step))
-      .then(() => selfTestPlaces(step, shots))
-      .then(() => selfTestUpdate(step, shots))
-      .then(() => selfTestFullScreen(step, shots))
-      .then(() => selfTestWater(step, shots))
-      .then(() => selfTestBreak(step, shots))
-      .then(() => selfTestEveryReminder(step))
-      .then(() => selfTestCalls(step, shots))
-      .then(() => selfTestHistory(step, shots))
+      .then(() => SELFTEST_PARTS.filter(([name]) => !only || only.includes(name)).reduce((p, [, run]) => p.then(() => run(step, shots)), Promise.resolve()))
       .catch((err) => report.steps.push({ name: 'settings interaction', ok: false, error: String(err) }))
       .then(() => capture(settingsWin, 'settings', shots))
       .catch((err) => report.steps.push({ name: 'capture', ok: false, error: String(err) }))

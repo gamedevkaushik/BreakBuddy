@@ -11,6 +11,8 @@ npm install
 npm start                 # run the app (Linux as root: npx electron --no-sandbox .)
 npm test                  # node:test unit tests (scheduler + settings), must stay green
 npm run icons             # regenerate icons from scripts/make_icons.py (Python + Pillow)
+npm run moves             # redraw assets/moves/*.svg from scripts/make_moves.js (a test fails when they differ)
+npm run screenshots       # retake docs/images for the README, with made-up data (Mac only: the GIF is written with Swift)
 npm run dist:mac          # build .dmg on a Mac; dist:win / dist:linux on those systems
 ```
 
@@ -21,8 +23,10 @@ Settings tab, sets a water goal and counts glasses from the water pop-up and the
 pop-up is put away, the tiny sit or stand and water pop-ups are answered, an update notice waits, the catch-up comes after; a call during a break asks which it is) and asks the real microphone/camera check once, answers a 15-minute break
 after 25 (made-up clock; it must count as 25 min of break and no sitting), brings up every kind of reminder with all the others due behind it (only its Done click
 may start anything), runs a full-screen break in cover mode (left with the real emergency hold) and in lock mode (can't be
-closed, unlocks when its timer ends), and feeds a made-up release list to the update check (it never goes online). It writes `report.json`
-and screenshots into that folder, then exits 0/1 (fails itself after 90 s). It keeps its settings in `<folder>/userdata`,
+closed, unlocks when its timer ends), the heads-up before one, the snooze choices, own and hidden movements, keyboard shortcuts, and feeds a made-up release list to the update check (it never goes online). It writes `report.json`
+and screenshots into that folder, then exits 0/1 (fails itself after 2 min).
+It takes over a minute: `BREAKBUDDY_SELFTEST_PARTS=popup,headsup` runs only those parts (`SELFTEST_PARTS` in main.js), so two halves with their own
+folders can run side by side. It keeps its settings in `<folder>/userdata`,
 never the real install's, with working hours and meal reminders off so it passes at any time of day. Only screenshot visible windows:
 on Linux `capturePage()` of a hidden window never settles.
 
@@ -67,6 +71,10 @@ on Linux `capturePage()` of a hidden window never settles.
   breaks and water; balanced = `DEFAULTS`), `paceOf(settings)` (which one the times match, else `custom`) and `applyPace()` (all setups,
   except another setup's own times). Never stored: the numbers are the settings. A new time that sets how often something comes belongs in
   every pace. IPC `pace:of` / `pace:apply`. Tested in `test/pace.test.js`, with a simulated day per setup.
+- `src/shortcuts.js`: keyboard shortcuts, pure: `ACTIONS` (pause / done / snooze), `defaultKeys(platform)`, `validKeys()`. Off by default: a global
+  shortcut takes its keys from every other app. main.js `applyShortcuts()` registers them (state per action: on / taken / same / off) and lets go while
+  new keys are typed in Settings (`shortcuts:hold`); done / snooze make the page click its own button (`button:press`), so a hidden one can't be pressed.
+  `keysOf()` / `showKeys()` in `renderer/common.js`. Tested in `test/shortcuts.test.js`.
 - `src/history.js`: daily history, pure: one record per working day (`normalizeDay`, `addDay` merges a date, `prune` by
   `history.keepDays`), `HistoryStore` (`history.json`) and `TodayStore` (`today.json`). The scheduler keeps today's
   totals in `state.stats` (`sitMin`/`standMin`, `glasses`, counts of reminders shown, `responses[kind][done|snoozed|kept|skipped|auto]`),
@@ -120,6 +128,8 @@ on Linux `capturePage()` of a hidden window never settles.
   full screen (`settings.fullScreen`: opt-in per kind group cycle/eyes/long/meal, mode `cover` or `lock`, `showDone` /
   `showSnooze`). Lock only applies to reminders with a timer; Done always shows once there is nothing to wait for; the
   emergency exit (hold 3 s) shows whenever Done is hidden and must never be removed; "Try one" samples lock for 15 s max.
+  Heads-up (`fullScreen.headsUp`, default on): `headsUpCard()`, a tiny pop-up 30 s before ("Start now" / "In 5 min"; the delay only once when there are
+  no early exits). main.js `present()` shows it first; the break hasn't started, so `shown()` comes when it goes on screen (`startAnnounced()`).
   main.js `showFullScreen` opens one window per display (`renderer/break.*`, buttons on the display with the mouse),
   always on top at screen-saver level; lock mode refocuses on blur until the timer ends; window close is ignored, quitting
   the app always ends a break (don't block quit: it would block shutdown). Tested in `test/presentation.test.js`.
@@ -131,9 +141,13 @@ on Linux `capturePage()` of a hidden window never settles.
 - `src/preload.js`: the only bridge to renderers (`window.bb`), contextIsolation + sandbox on.
 - `src/renderer/`: `break.*` (full-screen break: timer ring, movement, why it matters, hold-to-skip), `settings.*` (auto-saves on change, 400 ms debounce; six tabs: setup, schedule, breaks, reminders, history, general;
   last tab kept in localStorage, `openSettings(tab)` opens on a given one), `welcome.*` (first run: setup, hours, pace, each saved with Next, then
-  the tray icon and a sample; shown once, also when closed halfway), `common.js` (shared by those two, tested in `test/common.test.js`) and `popup.*` (countdown, Done, Snooze, chime via Web Audio).
+  the tray icon and a sample; shown once, also when closed halfway), `common.js` (shared by those two, tested in `test/common.test.js`) and `popup.*` (countdown, Done, Snooze, chime via Web Audio),
+  `reminder.js` (shared by the pop-up and the full-screen break: the picture, Snooze with its row of choices).
+  The pop-up opens on the display with the mouse (`reminders.screen`), and grows from its bottom right corner (`popupAnchor`), also after it was dragged.
 - `src/content.js`: movement and tip library, each item tagged with the setups it suits (`movesFor(setup)`,
-  `tipsFor(setup)`); rotated with a stride so the same body area doesn't repeat back to back. Standing-desk
+  `tipsFor(setup)`); rotated with a stride so the same body area doesn't repeat back to back. `moveAt(settings, n)` -> `{ text, pic }`: without `moves.hidden`, and every
+  other one from `moves.own`. Each has an `id` (saved in settings: never rename one) and a picture, `assets/moves/<id>.svg` (light figures: show them on a
+  dark tile; `#still` stops the movement). Tested in `test/moves.test.js`. Standing-desk
   movements give the legs a rest (no calf raises, squats, marching, lunges); floor movements are home-only.
 - `.github/workflows/`: `ci.yml` (tests on 3 OSes + Linux smoke test), `release.yml` (tag `v*` -> build all installers via
   `build.yml` -> draft release). macOS runs first on an Apple silicon runner (`macos-latest`); GitHub often has none free, so
@@ -152,11 +166,11 @@ on Linux `capturePage()` of a hidden window never settles.
   `settings.html`/`settings.js` (bind with `data-path="section.key"`), add a test.
 - `appId` is `io.github.breakbuddy` (also used as the Windows AppUserModelID in main.js; keep them in sync).
 
-## Status (v0.4.5, Dec 2026)
+## Status (v0.4.6, Dec 2026)
 
 Pre-1.0: versions stay 0.x (GitHub pre-releases) until the owner decides it's ready for a public 1.0.
 
-Done: everything above; 263 unit tests passing; smoke test passing on Linux.
+Done: everything above; 280 unit tests passing; smoke test passing on Linux.
 **macOS:** runs from source and packaged (Apple silicon, Dec 2026; the self-test passes in both). Not yet checked on a Mac:
 opening a downloaded copy past Gatekeeper, the notifications permission, start at sign-in.
 Mac builds are signed ad hoc (`mac.identity: "-"`), not with an Apple certificate. Don't remove it without a real one:
@@ -164,17 +178,14 @@ Electron's own signature breaks when the app is packaged, and macOS then calls a
 unpublished v0.2.0 had this). `release.yml` runs `codesign --verify` on both apps and fails the release if it's broken.
 **Windows:** the installed v0.2.1 runs on a real Windows machine (Dec 2026, reported by the owner); it hit the Resume crash fixed in 0.2.2.
 
-Node: use 22 or 24 (`engines` in package.json). On Node 26, Electron's postinstall stops after extracting the first
-file of its zip without an error, leaving `node_modules/electron/dist` empty ("Electron failed to install correctly").
-Fix: use Node 22/24, or unzip `~/Library/Caches/electron/*/electron-v*.zip` into that `dist` with `ditto -x -k` and
-write `Electron.app/Contents/MacOS/Electron` to `node_modules/electron/path.txt`. Newer npm also skips install
-scripts it hasn't approved (`npm install-scripts approve electron`).
+Electron 45: needs macOS 13 or newer. It has no install script any more: it downloads on the first `npx electron`, or with `npx install-electron --no`.
+Node 22 or newer (tried on 22 in CI and 26 on a Mac). On macOS a notification that can't be shown (not allowed, or an app without a valid
+signature) gives a `failed` event: the reminder then comes as a pop-up.
 
 ## Open items / ideas
 
 - Code signing: Windows certificate and Apple Developer ID + notarization (secrets go in `release.yml`) to remove
   SmartScreen / Gatekeeper warnings.
 - Auto-update (electron-updater against GitHub Releases).
-- Editable stretch list; global shortcut to pause;
-  multi-monitor pop-up placement (currently primary display); localization.
+- Localization.
 - GNOME needs the AppIndicator extension for tray icons; consider documenting a fallback.

@@ -4,6 +4,8 @@ let settings = null;
 let defaults = null;
 let saveTimer = null;
 let paces = null; // { gentle: { 'sitStand.sitMin': 45, ... }, balanced, frequent }
+let moves = []; // the built-in movements: { id, text, for }
+let platform = '';
 let ownTimes = null; // the times you set yourself, to go back to after picking one of those
 
 const $ = (sel) => document.querySelector(sel);
@@ -20,6 +22,8 @@ function render() {
   renderDays();
   renderMeals();
   renderIgnoredApps();
+  renderMoves();
+  renderKeys();
   renderHints();
 }
 
@@ -64,6 +68,112 @@ function renderIgnoredApps() {
   );
 }
 
+// ------------------------------------------------------------ movements
+
+/** Yours, and the built-in ones for the places you work, with their pictures. */
+function renderMoves() {
+  const { own, hidden } = settings.moves;
+  $('#ownMoves').replaceChildren(
+    ...own.map((m, i) => {
+      const row = el('div', undefined, 'meal');
+      const rm = el('button', 'Remove', 'ghost remove');
+      rm.type = 'button';
+      rm.setAttribute('aria-label', `Remove ${m.text}`);
+      rm.addEventListener('click', () => {
+        settings.moves.own.splice(i, 1);
+        renderMoves();
+        queueSave();
+      });
+      row.append(el('span', m.text), el('span', PLACE_NAMES[m.place], 'muted'), rm);
+      return row;
+    }),
+  );
+  const mine = moves.filter((m) => m.for.some((p) => settings.places.includes(p)));
+  $('#moveList').replaceChildren(
+    ...mine.map((m) => {
+      const label = el('label');
+      const box = el('input');
+      box.type = 'checkbox';
+      box.value = m.id;
+      box.checked = !hidden.includes(m.id);
+      box.addEventListener('change', () => {
+        const off = new Set(settings.moves.hidden);
+        if (box.checked) off.delete(m.id);
+        else off.add(m.id);
+        settings.moves.hidden = [...off];
+        countMoves(mine);
+        queueSave();
+      });
+      const img = el('img');
+      const file = `../../assets/moves/${m.id}.svg`;
+      img.src = `${file}#still`; // a whole list moving at once is too much: only the one you point at
+      label.addEventListener('mouseenter', () => (img.src = file));
+      label.addEventListener('mouseleave', () => (img.src = `${file}#still`));
+      img.alt = '';
+      img.loading = 'lazy';
+      label.append(box, img, el('span', m.text));
+      return label;
+    }),
+  );
+  countMoves(mine);
+}
+
+function countMoves(mine) {
+  const on = mine.filter((m) => !settings.moves.hidden.includes(m.id)).length;
+  $('#builtIn summary').textContent = `Built-in movements: ${on} of ${mine.length} in use`;
+}
+
+function addMove(e) {
+  e.preventDefault();
+  const text = $('#moveText').value.trim();
+  const { own } = settings.moves;
+  const problem = !text ? 'Type a movement first.' : own.length >= 30 ? 'That is the most you can add: 30.' : own.some((m) => m.text.toLowerCase() === text.toLowerCase()) ? 'You already have that one.' : '';
+  $('#moveHint').textContent = problem;
+  if (problem) return;
+  own.push({ text, place: $('#movePlace').value });
+  $('#moveText').value = '';
+  renderMoves();
+  queueSave();
+  $('#moveText').focus();
+}
+
+// --------------------------------------------------- keyboard shortcuts
+
+function renderKeys() {
+  for (const input of $$('[data-keys]')) input.value = showKeys(settings.shortcuts[input.dataset.keys], platform) || 'None';
+}
+
+/** Says when a shortcut can't work: another app has those keys, or two of these are the same. */
+async function renderKeyNotes() {
+  const state = await window.bb.shortcutInfo();
+  const note = { taken: 'Not available: another app uses it', same: 'Same as another one here' };
+  for (const n of $$('[data-keys-note]')) n.textContent = note[state[n.dataset.keysNote]] || '';
+}
+
+function wireKeys() {
+  for (const input of $$('[data-keys]')) {
+    // The current shortcuts are let go meanwhile, or pressing one would do what it does.
+    input.addEventListener('focus', () => {
+      window.bb.holdShortcuts(true);
+      input.value = 'Press the keys…';
+    });
+    input.addEventListener('blur', async () => {
+      window.bb.holdShortcuts(false);
+      renderKeys();
+      renderKeyNotes();
+    });
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Tab') return;
+      e.preventDefault();
+      const keys = e.key === 'Escape' ? settings.shortcuts[input.dataset.keys] : e.key === 'Backspace' ? '' : keysOf(e, platform);
+      if (keys === null) return; // only Shift, Ctrl, ... so far, or a plain letter
+      settings.shortcuts[input.dataset.keys] = keys;
+      queueSave();
+      input.blur();
+    });
+  }
+}
+
 // ------------------------------------------------------------ how often
 
 async function renderPace() {
@@ -101,6 +211,7 @@ function renderHints() {
   const callPopups = (settings.setup === 'sitStand' && settings.calls.askPosture) || settings.calls.water;
   $('[data-test="call"]').hidden = !settings.calls.enabled || !callPopups;
   $('#askPosture').hidden = settings.setup !== 'sitStand';
+  $('#popupOptions').classList.toggle('off', settings.reminders.style === 'notification' && !settings.fullScreen.enabled);
   $('#askPlaceNote').hidden = settings.reminders.style !== 'notification';
   $('[data-test="move"]').textContent = settings.setup === 'standOnly' ? 'Rest' : 'Move';
 
@@ -509,6 +620,7 @@ async function save() {
   settings = saved;
   renderHints();
   refreshCalls();
+  renderKeyNotes();
   const s = $('#saved');
   s.textContent = 'Saved';
   clearTimeout(s._t);
@@ -545,6 +657,9 @@ function wire() {
     queueSave();
   });
 
+  $('#addMove').addEventListener('submit', addMove);
+  wireKeys();
+
   for (const r of $$('input[name="pace"]')) r.addEventListener('change', () => choosePace(r.value));
 
   for (const b of $$('[data-test]')) b.addEventListener('click', () => window.bb.testReminder(b.dataset.test));
@@ -562,7 +677,9 @@ function wire() {
     }
     reset.classList.remove('danger');
     reset.textContent = 'Restore defaults';
+    const { own } = settings.moves; // what you typed yourself isn't a default to restore: it stays
     settings = JSON.parse(JSON.stringify(defaults));
+    settings.moves.own = own;
     render();
     queueSave();
   });
@@ -579,6 +696,15 @@ function wire() {
   settings = data.settings;
   defaults = data.defaults;
   paces = data.paces;
+  moves = data.moves;
+  platform = data.platform;
+  $('#movePlace').replaceChildren(
+    ...Object.entries(PLACE_NAMES).map(([value, name]) => {
+      const o = el('option', name);
+      o.value = value;
+      return o;
+    }),
+  );
   $('#devHint').hidden = data.isPackaged;
   $('#menuBar').hidden = data.platform !== 'darwin'; // only macOS can show text beside the icon
   const meta = $('#meta');
@@ -606,6 +732,7 @@ function wire() {
   window.bb.onUpdateState(renderUpdate);
   renderHistory(await window.bb.historyInfo());
   refreshCalls();
+  renderKeyNotes();
   setInterval(refreshCalls, 15000);
   window.bb.onCallsChanged(refreshCalls);
   window.bb.onShowTab((t) => showTab(t));

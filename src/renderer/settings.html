@@ -195,6 +195,24 @@
       </section>
 
       <section class="card">
+        <div class="head"><h2>Movements</h2></div>
+        <p class="hint">Each movement break suggests one. Add your own, such as exercises from a physiotherapist: every other break then
+          suggests one of yours.</p>
+        <div id="ownMoves" class="own-moves"></div>
+        <form id="addMove" class="row add-move">
+          <input type="text" id="moveText" maxlength="120" placeholder="Your movement, e.g. Band pulls: 15 times" aria-label="Your movement" />
+          <select id="movePlace" aria-label="Where you can do it"></select>
+          <button type="submit" class="ghost">+ Add</button>
+        </form>
+        <p class="hint" id="moveHint" aria-live="polite"></p>
+        <details id="builtIn">
+          <summary></summary>
+          <p class="hint">Untick the ones you don't want.</p>
+          <div id="moveList" class="move-list"></div>
+        </details>
+      </section>
+
+      <section class="card">
         <div class="head"><h2>Meal breaks</h2></div>
         <p class="hint">A reminder at each time, once per working session.</p>
         <div id="meals" class="meals"></div>
@@ -227,6 +245,23 @@
             <span><b>Both</b><small>Pop-up plus notification.</small></span></label>
         </div>
         <label class="inline"><input type="checkbox" data-path="reminders.sound" /> Play a soft chime</label>
+        <div class="row" id="popupOptions">
+          <label>Show pop-ups on
+            <select data-path="reminders.screen">
+              <option value="active">the screen you're using</option>
+              <option value="main">the main screen</option>
+            </select>
+          </label>
+          <label>Snooze for
+            <select data-path="reminders.snoozeMin">
+              <option value="5">5 min</option>
+              <option value="10">10 min</option>
+              <option value="15">15 min</option>
+              <option value="30">30 min</option>
+            </select>
+          </label>
+        </div>
+        <p class="hint">The screen you're using is the one with the mouse. The arrow beside <b>Snooze</b> offers the other times. Water has its own: 15 min.</p>
         <div class="tests">
           <span>Try one:</span>
           <button type="button" class="ghost" data-test="stand">Stand</button>
@@ -285,6 +320,7 @@
             <label class="inline"><input type="checkbox" data-path="fullScreen.showSnooze" /> Show <b>Snooze</b> and <b>Keep going</b></label>
           </div>
           <p class="hint" id="fsHint"></p>
+          <label class="inline"><input type="checkbox" data-path="fullScreen.headsUp" /> Tell me 30 seconds before, with a way to delay it</label>
         </div>
         <p class="hint">Hidden buttons appear when the timer ends; reminders without a timer (stand, meals) always show Done.
           In an emergency there's always a way out: hold <b>Emergency? Hold to skip</b>, or the Esc key, for 3 seconds.
@@ -344,6 +380,20 @@
       <section class="card" id="menuBar" hidden>
         <div class="head"><h2>Menu bar</h2></div>
         <label class="inline"><input type="checkbox" data-path="tray.countdown" /> Show the time to the next reminder beside the icon</label>
+      </section>
+
+      <section class="card">
+        <div class="head">
+          <h2>Keyboard shortcuts</h2>
+          <label class="switch"><input type="checkbox" data-path="shortcuts.enabled" aria-label="Keyboard shortcuts" /><span></span></label>
+        </div>
+        <p class="hint">They work in every app, so other apps no longer get these keys while this is on. Click a shortcut and press the
+          keys you want, or Backspace for none.</p>
+        <div class="dep keys" data-dep="shortcuts.enabled">
+          <label><span>Pause for 30 minutes, or resume</span><input type="text" readonly data-keys="pause" /><small data-keys-note="pause"></small></label>
+          <label><span>Done, on the reminder on screen</span><input type="text" readonly data-keys="done" /><small data-keys-note="done"></small></label>
+          <label><span>Snooze it</span><input type="text" readonly data-keys="snooze" /><small data-keys-note="snooze"></small></label>
+        </div>
       </section>
 
       <section class="card">

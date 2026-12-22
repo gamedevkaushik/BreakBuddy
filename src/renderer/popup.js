@@ -3,7 +3,7 @@
 const $ = (id) => document.getElementById(id);
 let countdown = null;
 let autoClose = null;
-let snoozeMin = 5;
+let until = null; // updates "in 0:30" on the heads-up before a full-screen break
 let mini = false;
 let kind = '';
 
@@ -37,6 +37,7 @@ function chime() {
 function clearTimers() {
   clearInterval(countdown);
   clearTimeout(autoClose);
+  clearInterval(until);
   countdown = null;
   autoClose = null;
 }
@@ -53,19 +54,30 @@ function fit() {
   window.bb.resize(height);
 }
 
-function show({ reminder, sound, elapsedSec = 0 }) {
+const offerSnooze = wireSnooze({ button: $('snooze'), more: $('more'), row: $('snoozeRow') }, (minutes) => {
+  clearTimers();
+  window.bb.snooze(minutes);
+}, fit);
+
+function show({ reminder, sound, elapsedSec = 0, snooze }) {
   clearTimers();
   mini = Boolean(reminder.mini);
   kind = reminder.kind;
   $('card').dataset.kind = reminder.kind || 'stand';
   $('card').classList.toggle('mini', mini);
-  for (const id of ['lines', 'buttons']) $(id).hidden = mini;
-  $('choices').hidden = !mini;
-  $('info').hidden = !mini || !reminder.lines.length;
+  for (const id of ['body', 'buttons']) $(id).hidden = mini;
+  offerSnooze(snooze);
+  $('choices').hidden = !mini || !reminder.choices.length;
+  $('info').hidden = !mini || !(reminder.lines.length || reminder.until);
   if (mini) {
     // In a call, or the question at the start of the day: one line and a few buttons, no timer and no sound.
     $('title').textContent = reminder.title;
     $('info').textContent = reminder.lines[0] || '';
+    if (reminder.until) {
+      const left = () => ($('info').textContent = `in ${fmt((reminder.until - Date.now()) / 1000)}`);
+      left();
+      until = setInterval(left, 250);
+    }
     $('timer').hidden = true;
     $('choices').replaceChildren(
       ...reminder.choices.map((c, i) => {
@@ -79,6 +91,7 @@ function show({ reminder, sound, elapsedSec = 0 }) {
           if (c.posture) window.bb.posture(c.posture);
           else if (c.place) window.bb.place(c.place);
           else if (c.action === 'done') window.bb.done();
+          else if (c.action === 'start') window.bb.startBreak();
           else window.bb.snooze(c.minutes);
         });
         return b;
@@ -97,10 +110,8 @@ function show({ reminder, sound, elapsedSec = 0 }) {
       return li;
     }),
   );
-  // Water: "Drank a glass" and a longer snooze.
+  showPicture($('pic'), reminder.pic);
   $('done').textContent = reminder.doneLabel || 'Done';
-  snoozeMin = Number(reminder.snoozeMin) || 5;
-  $('snooze').textContent = `Snooze ${snoozeMin} min`;
   const keep = reminder.keepGoing;
   $('keep').hidden = !keep;
   if (keep) $('keep').textContent = `Keep ${keep.posture === 'sit' ? 'sitting' : 'standing'} +${keep.minutes} min`;
@@ -152,12 +163,15 @@ $('keep').addEventListener('click', () => {
   clearTimers();
   window.bb.keepGoing();
 });
-$('snooze').addEventListener('click', () => {
-  clearTimers();
-  window.bb.snooze(snoozeMin);
+// Done and Snooze from the keyboard, in any app. "Sitting or standing?" has no Done: either could be right.
+window.bb.onPress((name) => {
+  const tiny = { done: kind === 'posture' ? null : '.primary', snooze: '[data-choice="snooze"]' }[name];
+  const button = mini ? tiny && $('choices').querySelector(tiny) : $(name === 'snooze' ? 'snooze' : 'done');
+  if (button) button.click();
 });
 document.addEventListener('keydown', (e) => {
-  if (e.key === 'Escape' && !mini) {
+  if (e.key === 'Escape' && !mini && !$('snoozeRow').hidden) $('more').click(); // first the snooze choices go
+  else if (e.key === 'Escape' && !mini) {
     clearTimers();
     window.bb.done(kind === 'water' ? 'auto' : 'click'); // Esc doesn't say you drank a glass
   }

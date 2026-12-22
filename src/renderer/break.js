@@ -44,7 +44,8 @@ function setButtons(finished) {
   const { pres, primary } = state;
   const running = !finished;
   $('done').hidden = !primary || (running && !pres.showDone);
-  $('snooze').hidden = !primary || !running || !pres.showSnooze;
+  $('snoozeBox').hidden = !primary || !running || !pres.showSnooze;
+  if ($('snoozeBox').hidden) $('snoozeRow').hidden = true;
   $('keep').hidden = !primary || !running || !pres.showKeep;
   $('emergency').hidden = !primary || !running || !pres.emergency;
   $('done').textContent = finished && state.endsAt ? 'Done, back to work' : 'Done';
@@ -72,6 +73,8 @@ function finish() {
   setButtons(true);
 }
 
+const offerSnooze = wireSnooze({ button: $('snooze'), more: $('more'), row: $('snoozeRow') }, (minutes) => window.bb.snooze(minutes));
+
 function show(data) {
   state = data;
   const { reminder, pres, primary } = data;
@@ -88,6 +91,8 @@ function show(data) {
     }),
   );
   $('why').textContent = pres.why;
+  showPicture($('pic'), reminder.pic);
+  offerSnooze(data.snooze);
   $('ring').classList.remove('finished');
   $('progress').style.strokeDasharray = String(CIRC);
   const total = pres.countdownSec;
@@ -150,9 +155,14 @@ document.addEventListener('keyup', (e) => {
 });
 
 $('done').addEventListener('click', () => window.bb.done());
-$('snooze').addEventListener('click', () => window.bb.snooze(5));
 $('keep').addEventListener('click', () => window.bb.keepGoing());
 
 tickClock();
 setInterval(tickClock, 5000);
 window.bb.onBreakShow(show);
+// Done and Snooze from the keyboard: only while their buttons show.
+window.bb.onPress((name) => {
+  if (!state) return;
+  if (name === 'done' && !$('done').hidden) $('done').click();
+  if (name === 'snooze' && !$('snoozeBox').hidden) $('snooze').click();
+});

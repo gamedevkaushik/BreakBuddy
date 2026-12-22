@@ -147,7 +147,7 @@ test('movement library: every setup has enough, and each fits its setup', () => 
 test('movements rotate without repeats in a round, mixing body areas', () => {
   const s = new Scheduler(cfg('sitOnly'), START);
   const n = movesFor('sitOnly').length;
-  const seen = Array.from({ length: n }, () => s.nextStretch());
+  const seen = Array.from({ length: n }, () => s.nextMove().text);
   assert.equal(new Set(seen).size, n);
   assert.notEqual(seen[0].split(':')[0], seen[1].split(':')[0]);
 });
