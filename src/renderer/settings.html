@@ -28,18 +28,46 @@
   <main>
     <div class="panel" role="tabpanel" id="panel-setup" aria-labelledby="tab-setup" hidden>
       <section class="card">
-        <div class="head"><h2>Your setup</h2></div>
-        <p class="hint">Where do you usually work? This sets the movement cycle, the wording and which movements and tips you get.
-          You can switch any time from the tray menu (<b>Working at</b>); each setup keeps its own times.</p>
-        <div class="choices" role="radiogroup" aria-label="Your setup">
-          <label class="choice"><input type="radio" name="setup" value="sitStand" data-path="setup" />
+        <div class="head"><h2>Where you work</h2></div>
+        <p class="hint">Tick every place that applies. Each has its own movement cycle, wording, movements and tips, and keeps its own times.</p>
+        <div class="choices" role="group" aria-label="Where you work">
+          <label class="choice"><input type="checkbox" name="place" value="sitStand" />
             <span><b>Sit-stand desk</b><small>Alternate sitting and standing, with a short move in between.</small></span></label>
-          <label class="choice"><input type="radio" name="setup" value="sitOnly" data-path="setup" />
+          <label class="choice"><input type="checkbox" name="place" value="sitOnly" />
             <span><b>Sitting desk</b><small>Get up and move regularly to break up long sitting.</small></span></label>
-          <label class="choice"><input type="radio" name="setup" value="standOnly" data-path="setup" />
+          <label class="choice"><input type="checkbox" name="place" value="standOnly" />
             <span><b>Standing desk, no chair</b><small>Rest your legs regularly: sit, perch or walk, with leg-relief movements.</small></span></label>
-          <label class="choice"><input type="radio" name="setup" value="home" data-path="setup" />
-            <span><b>Home: sofa, bed or any chair</b><small>Get up often and change position, with movements and tips that counter slumping.</small></span></label>
+          <label class="choice"><input type="checkbox" name="place" value="home" />
+            <span><b>Sofa, bed or any chair</b><small>Get up often and change position, with movements and tips that counter slumping.</small></span></label>
+        </div>
+        <p class="hint" id="placeHint" aria-live="polite"></p>
+        <div id="now" hidden>
+          <h3>Where are you now?</h3>
+          <div class="chips" role="radiogroup" aria-label="Where are you now?">
+            <label class="choice"><input type="radio" name="setup" value="sitStand" data-path="setup" /> Sit-stand desk</label>
+            <label class="choice"><input type="radio" name="setup" value="sitOnly" data-path="setup" /> Sitting desk</label>
+            <label class="choice"><input type="radio" name="setup" value="standOnly" data-path="setup" /> Standing desk</label>
+            <label class="choice"><input type="radio" name="setup" value="home" data-path="setup" /> Sofa or chair</label>
+          </div>
+          <p class="hint">You can also switch from the tray menu. The movement cycle below is the one for this place.</p>
+          <label class="inline"><input type="checkbox" data-path="askPlace" /> Ask me at the start of each working day</label>
+          <p class="hint" id="askPlaceNote" hidden>The question is a small pop-up: it needs pop-ups switched on (Reminders tab).</p>
+        </div>
+      </section>
+
+      <section class="card">
+        <div class="head"><h2>How often</h2></div>
+        <p class="hint">Sets the times of movement breaks, eye breaks, long breaks and water together, in every place you work.
+          You can still change any of them yourself.</p>
+        <div class="choices" role="radiogroup" aria-label="How often">
+          <label class="choice"><input type="radio" name="pace" value="gentle" />
+            <span><b>Gentle</b><small data-pace="gentle"></small></span></label>
+          <label class="choice"><input type="radio" name="pace" value="balanced" />
+            <span><b>Balanced</b><small data-pace="balanced"></small></span></label>
+          <label class="choice"><input type="radio" name="pace" value="frequent" />
+            <span><b>Frequent</b><small data-pace="frequent"></small></span></label>
+          <label class="choice" id="ownPace" hidden><input type="radio" name="pace" value="custom" />
+            <span><b>Your own times</b><small data-pace="custom"></small></span></label>
         </div>
       </section>
 
@@ -146,9 +174,11 @@
           <h2>Eye breaks (20-20-20)</h2>
           <label class="switch"><input type="checkbox" data-path="eyes.enabled" /><span></span></label>
         </div>
-        <p class="hint">Look about 6 m (20 ft) away for 20 seconds. Folded into the stand reminder when they line up.</p>
+        <p class="hint">Look about 6 m (20 ft) away for 20 seconds. Combined: when it's nearly time to stand, move or rest, that reminder
+          includes the eye break, so you get one pop-up instead of two.</p>
         <div class="dep row" data-dep="eyes.enabled">
           <label>Every <span class="num"><input type="number" min="5" max="120" data-path="eyes.everyMin" /> min</span></label>
+          <label class="inline"><input type="checkbox" data-path="eyes.combine" /> Combine with movement breaks</label>
         </div>
       </section>
 
@@ -295,7 +325,8 @@
       <section class="card">
         <div class="head"><h2>What you did with your reminders</h2></div>
         <table class="resp" id="respTable"></table>
-        <p class="hint"><b>Done</b> for water is Drank a glass. <b>Closed by itself</b>: its timer ran out and the pop-up closed. <b>Kept going</b>: you chose Keep sitting or
+        <p class="hint"><b>Done</b> for water is Drank a glass. <b>Closed by itself</b>: its timer ran out and the pop-up closed, or you closed a
+          water reminder with Esc. <b>Kept going</b>: you chose Keep sitting or
           Keep standing. <b>Skipped</b>: the emergency exit of a full-screen break. <b>No answer</b>: replaced by a newer reminder,
           shown only as a notification, or still open when BreakBuddy quit. A snoozed reminder comes back, so it can have two answers.</p>
       </section>
@@ -308,6 +339,11 @@
         <div class="head"><h2>Start up</h2></div>
         <label class="inline"><input type="checkbox" data-path="startAtLogin" /> Start BreakBuddy when I sign in</label>
         <p class="hint" id="devHint" hidden>Start-at-login only applies to the installed app.</p>
+      </section>
+
+      <section class="card" id="menuBar" hidden>
+        <div class="head"><h2>Menu bar</h2></div>
+        <label class="inline"><input type="checkbox" data-path="tray.countdown" /> Show the time to the next reminder beside the icon</label>
       </section>
 
       <section class="card">
@@ -351,6 +387,7 @@
     <button type="button" id="close" class="primary">Close</button>
   </footer>
 
+  <script src="common.js"></script>
   <script src="settings.js"></script>
 </body>
 </html>

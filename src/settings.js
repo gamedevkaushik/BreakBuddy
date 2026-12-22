@@ -6,8 +6,11 @@ const path = require('path');
 const DEFAULTS = Object.freeze({
   version: 1,
   firstRunDone: false,
-  // Where the user works: sitStand (sit-stand desk), sitOnly, standOnly, home (sofa, bed, any chair).
+  // Where the user is working now: sitStand (sit-stand desk), sitOnly, standOnly, home (sofa, bed, any chair).
   setup: 'sitStand',
+  // Every place they work (always includes `setup`). With more than one, askPlace asks which at the start of the working day.
+  places: ['sitStand'],
+  askPlace: true,
   workHours: { enabled: true, days: [1, 2, 3, 4, 5], start: '09:00', end: '18:00' },
   sitStand: { enabled: true, sitMin: 20, standMin: 8, moveMin: 2, continueMin: 10, graceMin: 5, maxSitMin: 60, maxStandMin: 45 },
   // Cycle for the single-posture setups: work posture for workMin, then a break of breakMin.
@@ -16,7 +19,8 @@ const DEFAULTS = Object.freeze({
     standOnly: { workMin: 30, breakMin: 5, continueMin: 10, maxMin: 60 },
     home: { workMin: 25, breakMin: 3, continueMin: 10, maxMin: 45 },
   },
-  eyes: { enabled: true, everyMin: 20 },
+  // combine: an eye break waits for a stand / move / rest reminder that comes soon and is part of it.
+  eyes: { enabled: true, everyMin: 20, combine: true },
   longBreak: { enabled: true, everyMin: 150, durationMin: 10 },
   meals: [{ time: '13:00', label: 'Lunch' }],
   // Water: a reminder every everyMin until the day's goal (glasses) is reached.
@@ -37,6 +41,8 @@ const DEFAULTS = Object.freeze({
     showSnooze: true,
   },
   startAtLogin: true,
+  // macOS only: the time to the next reminder beside the menu bar icon.
+  tray: { countdown: false },
   // Daily check for a newer release on GitHub (notify only; nothing is downloaded or sent about you).
   updates: { autoCheck: true },
   // Daily history (history.json, on this computer only): days older than keepDays are removed.
@@ -90,6 +96,8 @@ function normalize(input) {
         .map((m) => ({ time: m.time, label: String(m.label || 'Meal').slice(0, 40) }))
     : clone(d.meals);
 
+  const setup = SETUPS.includes(i.setup) ? i.setup : d.setup;
+
   const style = ['popup', 'notification', 'both'].includes(g('reminders').style)
     ? g('reminders').style
     : d.reminders.style;
@@ -123,7 +131,9 @@ function normalize(input) {
   return {
     version: 1,
     firstRunDone: bool(i.firstRunDone, false),
-    setup: SETUPS.includes(i.setup) ? i.setup : d.setup,
+    setup,
+    places: SETUPS.filter((p) => p === setup || (Array.isArray(i.places) && i.places.includes(p))),
+    askPlace: bool(i.askPlace, d.askPlace),
     workHours: {
       enabled: bool(wh.enabled, d.workHours.enabled),
       days,
@@ -135,6 +145,7 @@ function normalize(input) {
     eyes: {
       enabled: bool(g('eyes').enabled, d.eyes.enabled),
       everyMin: num(g('eyes').everyMin, d.eyes.everyMin, 5, 120),
+      combine: bool(g('eyes').combine, d.eyes.combine),
     },
     longBreak: {
       enabled: bool(g('longBreak').enabled, d.longBreak.enabled),
@@ -181,6 +192,7 @@ function normalize(input) {
       showSnooze: bool(g('fullScreen').showSnooze, d.fullScreen.showSnooze),
     },
     startAtLogin: bool(i.startAtLogin, d.startAtLogin),
+    tray: { countdown: bool(g('tray').countdown, d.tray.countdown) },
     updates: { autoCheck: bool(g('updates').autoCheck, d.updates.autoCheck) },
     history: { keepDays: nearest(KEEP_DAYS, num(g('history').keepDays, d.history.keepDays, 1, 100000)) },
   };

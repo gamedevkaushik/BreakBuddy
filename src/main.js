@@ -17,9 +17,10 @@ const {
   shell,
 } = require('electron');
 
-const { Scheduler, fmtMin, breakCopy } = require('./scheduler');
+const { Scheduler, PLACES, EYES_TOO, fmtMin, breakCopy } = require('./scheduler');
 const { movesFor, tipsFor } = require('./content');
-const { SettingsStore, DEFAULTS } = require('./settings');
+const { SettingsStore, DEFAULTS, SETUPS, normalize } = require('./settings');
+const { PACES, paceOf, applyPace } = require('./pace');
 const { HistoryStore, TodayStore, addDay, report } = require('./history');
 const { applyStartAtLogin } = require('./autostart');
 const { enqueue, slot } = require('./popupQueue');
@@ -51,9 +52,9 @@ let todayStore;
 let lastTodaySave = 0;
 let selfTestBoot = null; // what the self-test found at start-up (today.json from an earlier run)
 const TODAY_SAVE_MS = 60 * 1000;
-let firstRun = false;
 let tray = null;
 let settingsWin = null;
+let welcomeWin = null;
 let popupWin = null;
 let popupReady = false;
 let popupQueue = [];
@@ -551,7 +552,7 @@ function ensurePopup() {
       present(currentReminder); // closing it doesn't say whether you sit or stand
       return;
     }
-    recordResponse(currentReminder, currentReminder.mini ? 'auto' : 'done'); // nor that you drank a glass
+    recordResponse(currentReminder, currentReminder.kind === 'water' ? 'auto' : 'done'); // nor that you drank a glass
     afterAnswer();
   });
   return popupWin;
@@ -561,7 +562,8 @@ function placePopup(height) {
   if (!popupWin || popupWin.isDestroyed()) return;
   const { workArea } = screen.getPrimaryDisplay();
   const mini = Boolean(currentReminder && currentReminder.mini);
-  const w = mini ? 250 : 380;
+  // Fonts differ: Linux's default needs more room for "Where are you working today?".
+  const w = !mini ? 380 : currentReminder.kind === 'place' ? 300 : 250;
   const h = Math.max(mini ? 60 : 150, Math.min(420, Math.round(height)));
   popupWin.setBounds({ x: workArea.x + workArea.width - w - 16, y: workArea.y + workArea.height - h - 16, width: w, height: h });
 }
@@ -618,17 +620,34 @@ ipcMain.on('popup:posture', (_e, posture) => {
   }
   afterAnswer();
 });
+/** "Where are you working today?" */
+ipcMain.on('popup:place', (_e, setup) => {
+  const r = currentReminder;
+  if (!r || r.kind !== 'place' || !store.data.places.includes(setup)) return;
+  recordResponse(r, 'done'); // answered first: switching mustn't close it a second time
+  switchSetup(setup);
+  afterAnswer();
+});
 ipcMain.on('popup:resize', (_e, height) => placePopup(Number(height) || 200));
 
 // --------------------------------------------------------------------- tray
 
-function trayIcon() {
-  if (isMac) {
-    const img = nativeImage.createFromPath(path.join(ASSETS, 'trayTemplate.png'));
-    img.setTemplateImage(true);
-    return img;
-  }
-  return nativeImage.createFromPath(path.join(ASSETS, 'tray.png'));
+const TRAY_ICONS = { normal: 'tray', paused: 'trayPaused', call: 'trayCall', break: 'trayBreak' };
+let trayShows = { state: null, countdown: '' }; // what is in the tray now: only changes are sent, so it never flickers
+
+function trayIcon(state) {
+  const img = nativeImage.createFromPath(path.join(ASSETS, `${TRAY_ICONS[state]}${isMac ? 'Template' : ''}.png`));
+  if (isMac) img.setTemplateImage(true);
+  return img;
+}
+
+/** The icon says when you're paused, in a call or on a break; on macOS, optionally with the time to the next reminder. */
+function showTrayState(now) {
+  const state = scheduler.trayState(lastMode);
+  if (state !== trayShows.state) tray.setImage(trayIcon(state));
+  const countdown = isMac && store.data.tray.countdown ? scheduler.countdown(now, lastMode) : '';
+  if (countdown !== trayShows.countdown) tray.setTitle(countdown && ` ${countdown}`, { fontType: 'monospacedDigit' });
+  trayShows = { state, countdown };
 }
 
 /** Close stand/move pop-ups that no longer match what the user is doing. */
@@ -646,7 +665,7 @@ const SETUP_LABELS = {
   sitStand: 'Sit-stand desk',
   sitOnly: 'Sitting desk',
   standOnly: 'Standing desk',
-  home: 'Home: sofa, bed or chair',
+  home: 'Sofa, bed or any chair',
 };
 const WORD = { sit: 'Sitting', stand: 'Standing', move: 'Moving', rest: 'Resting' };
 
@@ -706,7 +725,9 @@ function pushSettingsToWindow(saved) {
 
 function switchSetup(setup) {
   if (store.data.setup === setup) return;
-  const saved = store.save({ ...store.data, setup });
+  const { places } = store.data;
+  // One place: this is the new one. More: moving between them.
+  const saved = store.save({ ...store.data, setup, places: places.includes(setup) ? places : [setup] });
   keepInStep(() => scheduler.updateSettings(saved, new Date()));
   dropCyclePopups();
   pushSettingsToWindow(saved);
@@ -747,6 +768,26 @@ function drankWater() {
   }
   saveHistory(now, true);
   refreshTray();
+}
+
+/** Two places: one click to the other. More: choose among them. One: all setups, as it may have changed. */
+function placeItems() {
+  const { setup, places } = store.data;
+  if (places.length === 2) {
+    const other = places.find((p) => p !== setup);
+    return [{ label: `Switch to ${PLACES[other].toLowerCase()}`, click: () => switchSetup(other) }];
+  }
+  const one = places.length === 1;
+  const choice = (id) => ({ label: SETUP_LABELS[id], type: 'radio', checked: setup === id, click: () => switchSetup(id) });
+  return [
+    {
+      label: `Working at: ${SETUP_LABELS[setup]}`,
+      submenu: [
+        ...(one ? SETUPS : places).map(choice),
+        ...(one ? [{ type: 'separator' }, { label: 'More than one place…', click: () => openSettings('setup') }] : []),
+      ],
+    },
+  ];
 }
 
 function buildMenu() {
@@ -796,15 +837,7 @@ function buildMenu() {
           ],
         },
     { type: 'separator' },
-    {
-      label: `Working at: ${SETUP_LABELS[store.data.setup]}`,
-      submenu: Object.entries(SETUP_LABELS).map(([id, label]) => ({
-        label,
-        type: 'radio',
-        checked: store.data.setup === id,
-        click: () => switchSetup(id),
-      })),
-    },
+    ...placeItems(),
     { label: 'Settings…', click: () => openSettings() },
     { label: 'Show a test reminder', click: () => showReminder(sampleReminder('stand')) },
     {
@@ -822,13 +855,16 @@ function buildMenu() {
 
 function refreshTray() {
   if (!tray || tray.isDestroyed()) return;
-  const lines = scheduler.status(new Date(), lastMode);
+  const now = new Date();
+  const lines = scheduler.status(now, lastMode);
+  showTrayState(now);
   tray.setToolTip(`BreakBuddy: ${lines[0] || ''}`.slice(0, 120));
   tray.setContextMenu(buildMenu());
 }
 
 function createTray() {
-  tray = new Tray(trayIcon());
+  tray = new Tray(trayIcon('normal'));
+  trayShows = { state: 'normal', countdown: '' };
   tray.on('click', () => {
     if (!isMac) tray.popUpContextMenu();
   });
@@ -845,12 +881,38 @@ function openSettings(tab) {
     settingsWin.focus();
     return;
   }
-  settingsWin = new BrowserWindow({
-    width: 760,
-    height: 760,
+  settingsWin = pageWindow('settings.html', { width: 760, height: 760, title: 'BreakBuddy Settings' }, tab ? { query: { tab } } : undefined);
+  settingsWin.on('closed', () => {
+    settingsWin = null;
+  });
+}
+
+/** First run: three questions, where the tray icon is and a sample reminder (renderer/welcome.*). */
+function openWelcome() {
+  if (welcomeWin && !welcomeWin.isDestroyed()) {
+    welcomeWin.show();
+    welcomeWin.focus();
+    return;
+  }
+  welcomeWin = pageWindow('welcome.html', { width: 620, height: 600, title: 'Welcome to BreakBuddy' });
+  welcomeWin.on('closed', () => {
+    welcomeWin = null;
+  });
+}
+
+/** BreakBuddy was opened again while it's running, perhaps because its tray icon is hard to find. */
+function openAgain() {
+  if (!store) return; // still starting
+  if (welcomeWin) openWelcome();
+  else openSettings();
+}
+
+/** A normal window with one of the pages in renderer/. */
+function pageWindow(file, options, load) {
+  const win = new BrowserWindow({
     minWidth: 560,
     minHeight: 500,
-    title: 'BreakBuddy Settings',
+    ...options,
     icon: isMac ? undefined : path.join(ASSETS, 'icon.png'),
     autoHideMenuBar: true,
     show: false,
@@ -861,15 +923,13 @@ function openSettings(tab) {
       nodeIntegration: false,
     },
   });
-  settingsWin.removeMenu();
-  settingsWin.loadFile(path.join(__dirname, 'renderer', 'settings.html'), tab ? { query: { tab } } : undefined);
-  settingsWin.once('ready-to-show', () => {
-    settingsWin.show();
+  win.removeMenu();
+  win.loadFile(path.join(__dirname, 'renderer', file), load);
+  win.once('ready-to-show', () => {
+    win.show();
     if (isMac) app.focus({ steal: true });
   });
-  settingsWin.on('closed', () => {
-    settingsWin = null;
-  });
+  return win;
 }
 
 /** "Try one" in Settings: a sample of each reminder, worded for the current setup. */
@@ -884,13 +944,13 @@ function sampleReminder(kind) {
     cycleBreak = {
       kind: c.setup === 'standOnly' ? 'rest' : 'move',
       title: text.title,
-      lines: [text.before, move, text.after].filter(Boolean),
+      lines: [text.before, move, c.eyes.enabled && c.eyes.combine && EYES_TOO, text.after].filter(Boolean),
       sticky: false,
       countdownSec: breakMin * 60,
     };
   }
   const samples = {
-    stand: { kind, title: 'Time to stand', lines: [`Raise the desk and stand for ${c.sitStand.standMin} minutes.`, 'Eyes too: look about 6 m (20 ft) away for 20 seconds.'], sticky: true },
+    stand: { kind, title: 'Time to stand', lines: [`Raise the desk and stand for ${c.sitStand.standMin} minutes.`, EYES_TOO], sticky: true },
     move: cycleBreak,
     eyes: { kind, title: '20-20-20 eye break', lines: ['Look at something about 6 m (20 ft) away for 20 seconds.', tip], sticky: false, countdownSec: 20 },
     long: { kind, title: `Long break: ${c.longBreak.durationMin} minutes`, lines: ['Leave the desk: walk (outside if you can), drink water, look far away.'], sticky: true, countdownSec: c.longBreak.durationMin * 60 },
@@ -916,24 +976,31 @@ function sampleReminder(kind) {
 ipcMain.handle('settings:get', () => ({
   settings: store.data,
   updates: updateState(),
-  firstRun,
   defaults: DEFAULTS,
+  paces: PACES,
   platform: process.platform,
   version: app.getVersion(),
   isPackaged: app.isPackaged,
   projectUrl: PROJECT_URL,
 }));
 
-ipcMain.handle('settings:save', (_e, next) => {
+ipcMain.handle('settings:open', () => openSettings());
+
+ipcMain.handle('settings:save', (e, next) => {
   const before = store.data.setup;
   const saved = store.save({ ...next, firstRunDone: true });
   keepInStep(() => scheduler.updateSettings(saved, new Date()));
   if (saved.setup !== before) dropCyclePopups();
   applyStartAtLogin(app, saved.startAtLogin);
+  if (settingsWin && !settingsWin.isDestroyed() && e.sender !== settingsWin.webContents) pushSettingsToWindow(saved); // from the welcome window
   lastMode = 'active';
   tick();
   return saved;
 });
+
+// "How often": which choice these settings (possibly not saved yet) match, and the settings with another one.
+ipcMain.handle('pace:of', (_e, settings) => paceOf(normalize(settings)));
+ipcMain.handle('pace:apply', (_e, settings, pace) => applyPace(normalize(settings), String(pace)));
 
 ipcMain.handle('reminder:test', (_e, kind) => {
   showReminder(sampleReminder(String(kind)));
@@ -946,7 +1013,8 @@ ipcMain.handle('link:open', (_e, url) => {
 
 // --------------------------------------------------------------------- boot
 
-app.on('second-instance', () => openSettings());
+app.on('second-instance', () => openAgain());
+app.on('activate', () => openAgain()); // macOS: opened again from Finder, Spotlight or the Dock
 app.on('window-all-closed', (e) => e.preventDefault()); // keep running in the tray
 
 app.whenReady().then(() => {
@@ -986,8 +1054,7 @@ app.whenReady().then(() => {
   lastUpdateAttempt = Date.now() - DAY_MS + 60 * 1000;
 
   if (!store.data.firstRunDone && !SELFTEST) {
-    firstRun = true;
-    openSettings();
+    openWelcome();
     store.save({ ...store.data, firstRunDone: true });
   }
 
@@ -1015,6 +1082,11 @@ function capture(win, name, shots) {
   return Promise.race([win.webContents.capturePage().then((img) => shots.push([name, img])), wait(5000)]);
 }
 const menuLabels = () => buildMenu().items.map((i) => i.label).filter(Boolean);
+/** Click a tray menu item, given by its label and those of the menus it's in. */
+const clickMenu = (...labels) => labels.reduce((menu, label) => {
+  const item = menu.items.find((i) => i.label === label);
+  return item.submenu || item.click();
+}, buildMenu());
 
 // What each setup should do when its cycle reminder comes up, and how to say "I didn't".
 const SELFTEST_SETUPS = [
@@ -1035,6 +1107,7 @@ function selfTestSetup(t, step, shots) {
   });
   // Bring the cycle reminder forward instead of waiting for it (timing is covered by the unit tests).
   scheduler.state.phaseDue = new Date(Date.now() - 1000);
+  scheduler.state.lastEye = new Date(Date.now() - 60 * 60000); // an eye break is due too: it's part of this reminder
   const now = new Date();
   showReminder(scheduler.isSingle() ? scheduler.advanceSingle(now) : scheduler.advanceSitStand(now));
   return wait(800)
@@ -1046,8 +1119,11 @@ function selfTestSetup(t, step, shots) {
         if (!popupWin.isVisible()) throw new Error('pop-up hidden');
       });
       return popupWin.webContents
-        .executeJavaScript(`getComputedStyle(document.getElementById('timer')).display`)
-        .then((display) => {
+        .executeJavaScript(`[getComputedStyle(document.getElementById('timer')).display, document.getElementById('lines').textContent]`)
+        .then(([display, lines]) => {
+          step(`${name}: the eye break is part of it`, () => {
+            if (!lines.includes(EYES_TOO)) throw new Error(lines);
+          });
           step(`${name}: timer bar only with a timer`, () => {
             const want = currentReminder.countdownSec > 0 ? 'flex' : 'none';
             if (display !== want) throw new Error(`timer bar display ${display}, expected ${want}`);
@@ -1084,6 +1160,198 @@ function selfTestTab(tab, step, shots) {
       });
       return wait(300).then(() => capture(settingsWin, `settings-${tab}`, shots));
     });
+}
+
+/** "How often" in Settings: your own times (sitting 25 min, set earlier), Gentle, and back again. */
+async function selfTestPace(step, shots) {
+  const read = () =>
+    settingsWin.webContents.executeJavaScript(
+      `(() => { const on = document.querySelector('input[name="pace"]:checked');
+        return { on: on && on.value, own: !document.getElementById('ownPace').hidden, text: document.querySelector('[data-pace="gentle"]').textContent,
+          sit: document.querySelector('[data-path="sitStand.sitMin"]').value }; })()`,
+    );
+  const choose = (name) => settingsWin.webContents.executeJavaScript(`document.querySelector('input[name="pace"][value="${name}"]').click(); true`);
+  openSettings('setup');
+  await wait(500);
+  const own = await read();
+  await capture(settingsWin, 'settings-pace-own', shots);
+  await choose('gentle');
+  await waitUntil(() => store.data.sitStand.sitMin === 45);
+  await wait(300);
+  const gentle = await read();
+  await capture(settingsWin, 'settings-pace-gentle', shots);
+  step('pace: Gentle sets the times', () => {
+    if (own.on !== 'custom' || !own.own || own.sit !== '25') throw new Error(JSON.stringify(own));
+    if (gentle.on !== 'gentle' || gentle.sit !== '45' || !/Sit 45 min, stand 15, move 3\. Long break every 3 h, water every 1 h 15 min\.$/.test(gentle.text)) throw new Error(JSON.stringify(gentle));
+    if (paceOf(store.data) !== 'gentle' || scheduler.settings.water.everyMin !== PACES.gentle['water.everyMin']) throw new Error('not saved');
+  });
+  await choose('custom');
+  await waitUntil(() => store.data.sitStand.sitMin === 25);
+  await wait(300);
+  const back = await read();
+  step('pace: Your own times brings them back', () => {
+    if (back.on !== 'custom' || back.sit !== '25' || store.data.water.everyMin !== DEFAULTS.water.everyMin) throw new Error(JSON.stringify(back));
+  });
+}
+
+/** The tray icon: every state has its picture, pausing changes it at once, and on macOS the countdown takes its place beside it. */
+async function selfTestTray(step) {
+  step('tray: an icon for every state', () => {
+    for (const state of Object.keys(TRAY_ICONS)) {
+      const img = trayIcon(state);
+      const { width, height } = img.getSize();
+      if (img.isEmpty() || width !== 16 || height !== 16 || !img.getScaleFactors().includes(2) || img.isTemplateImage() !== isMac) throw new Error(state);
+    }
+  });
+  const seen = [trayShows.state];
+  clickMenu('Pause', '30 minutes');
+  seen.push(trayShows.state);
+  clickMenu('Resume reminders');
+  seen.push(trayShows.state);
+  step('tray: paused shows at once, and goes again', () => {
+    if (seen.join() !== 'normal,paused,normal') throw new Error(seen.join());
+  });
+  const set = (on) => settingsWin.webContents.executeJavaScript(`(() => { const el = document.querySelector('[data-path="tray.countdown"]');
+    if (el.checked !== ${on}) el.click(); return !document.getElementById('menuBar').hidden; })()`);
+  const plain = tray.getBounds().width;
+  const offered = await set(true);
+  await waitUntil(() => store.data.tray.countdown);
+  await wait(300);
+  const wide = tray.getBounds().width;
+  const { countdown } = trayShows;
+  await set(false);
+  await waitUntil(() => !store.data.tray.countdown);
+  await wait(300);
+  step('tray: the countdown, on macOS only', () => {
+    if (offered !== isMac || trayShows.countdown !== '') throw new Error(JSON.stringify({ offered, after: trayShows }));
+    if (isMac ? !/^\d+m$/.test(countdown) || wide <= plain : countdown) throw new Error(JSON.stringify({ countdown, plain, wide }));
+  });
+}
+
+/** Two places: the question at the start of the day, one click in the tray to switch, and unticking one in Settings. */
+async function selfTestPlaces(step, shots) {
+  const normal = store.data;
+  const use = (over) => {
+    const saved = store.save({ ...store.data, ...over });
+    scheduler.updateSettings(saved, new Date());
+    pushSettingsToWindow(saved);
+  };
+  const ask = async () => {
+    scheduler.reset(new Date(), true);
+    scheduler.state.placeDue = 'now';
+    tick();
+    await wait(700);
+    return popupWin.webContents.executeJavaScript(
+      `({ title: document.getElementById('title').textContent, buttons: [...document.querySelectorAll('#choices button')].map((b) => b.textContent + (b.className === 'primary' ? '*' : '')),
+        fits: document.getElementById('card').scrollWidth <= innerWidth && document.getElementById('card').scrollHeight <= innerHeight })`,
+    );
+  };
+  const press = async (place) => {
+    await popupWin.webContents.executeJavaScript(`document.querySelector('[data-choice="${place}"]').click(); true`);
+    await wait(300);
+  };
+  use({ setup: 'sitStand', places: ['sitStand', 'home'] });
+  const two = await ask();
+  await capture(popupWin, 'popup-place', shots);
+  await press('home');
+  step('places: the question at the start of the day', () => {
+    const want = { title: 'Where are you working today?', buttons: ['Sit-stand desk*', 'Sofa or chair'], fits: true };
+    if (JSON.stringify(two) !== JSON.stringify(want)) throw new Error(JSON.stringify(two));
+    if (store.data.setup !== 'home' || store.data.places.length !== 2 || !scheduler.isSingle()) throw new Error(`at ${store.data.setup}`);
+    if (popupWin.isVisible() || scheduler.askedKind()) throw new Error('still open');
+  });
+  clickMenu('Switch to sit-stand desk');
+  step('places: one click in the tray', () => {
+    if (store.data.setup !== 'sitStand' || !menuLabels().includes('Switch to sofa or chair')) throw new Error(`at ${store.data.setup}`);
+  });
+  await ask();
+  clickMenu('Switch to sofa or chair');
+  await wait(300);
+  step('places: the tray answers the question too', () => {
+    if (store.data.setup !== 'home' || popupWin.isVisible() || scheduler.askedKind()) throw new Error('still open');
+  });
+  const box = (place) => settingsWin.webContents.executeJavaScript(`(() => { document.querySelector('[name="place"][value="${place}"]').click();
+    return { hint: document.getElementById('placeHint').textContent, now: !document.getElementById('now').hidden }; })()`);
+  openSettings('setup');
+  await wait(300);
+  await capture(settingsWin, 'settings-places', shots);
+  const unticked = await box('home');
+  await waitUntil(() => store.data.places.length === 1);
+  const last = await box('sitStand');
+  await wait(600);
+  step('places: Settings', () => {
+    if (store.data.setup !== 'sitStand' || store.data.places.join() !== 'sitStand') throw new Error(JSON.stringify(store.data.places));
+    if (unticked.now || !last.hint) throw new Error(JSON.stringify({ unticked, last }));
+  });
+  use({ places: ['sitStand', 'sitOnly', 'standOnly', 'home'] });
+  const four = await ask();
+  await capture(popupWin, 'popup-place-four', shots);
+  await press('sitStand');
+  step('places: all four fit', () => {
+    if (four.buttons.length !== 4 || !four.fits || popupWin.isVisible()) throw new Error(JSON.stringify(four));
+  });
+  use(normal);
+}
+
+/** The first-run welcome, clicked through: every answer is saved, Settings (open behind it) follows, the sample shows. */
+async function selfTestWelcome(step, shots) {
+  const normal = store.data;
+  openWelcome();
+  await waitUntil(() => welcomeWin.isVisible());
+  await wait(500);
+  const js = (code) => welcomeWin.webContents.executeJavaScript(`(() => { ${code} })()`);
+  const look = () =>
+    js(`return { step: document.querySelector('[data-step]:not([hidden])').dataset.step, next: document.getElementById('next').textContent,
+      gentle: document.querySelector('[data-pace="gentle"]').textContent, where: document.getElementById('where').textContent,
+      waits: document.getElementById('next').disabled, now: !document.getElementById('now').hidden,
+      icon: document.getElementById('trayIcon').naturalWidth, fits: document.documentElement.scrollHeight <= innerHeight };`);
+  const next = async (change) => {
+    await js(`${change} document.getElementById('next').click(); return true;`);
+    await wait(400);
+    return look();
+  };
+  const seen = [await look()];
+  await js(`document.querySelector('[name="place"][value="home"]').click(); return true;`);
+  const one = await look();
+  await js(`document.querySelector('[name="place"][value="standOnly"]').click(); document.querySelector('[name="setup"][value="standOnly"]').click(); return true;`);
+  const two = await look();
+  await capture(welcomeWin, 'welcome-setup', shots);
+  step('welcome: asks where you are now only with more than one place', () => {
+    if (!seen[0].waits || one.waits || one.now || two.waits || !two.now || !two.fits) throw new Error(JSON.stringify([seen[0], one, two]));
+  });
+  seen.push(await next(''));
+  await capture(welcomeWin, 'welcome-hours', shots);
+  seen.push(await next(`const el = document.getElementById('start'); el.value = '07:30'; el.dispatchEvent(new Event('change'));`));
+  await capture(welcomeWin, 'welcome-pace', shots);
+  seen.push(await next(`document.querySelector('[value="gentle"]').click();`));
+  step('welcome: three questions, then where to find it', () => {
+    if (seen.map((s) => s.step).join() !== 'setup,hours,pace,done' || !seen.every((s) => s.fits)) throw new Error(JSON.stringify(seen));
+    if (!seen[2].gentle.includes('Rest 5 min after every 45 min of standing')) throw new Error(seen[2].gentle);
+    if (seen[3].next !== 'Done' || !seen[3].where || seen[3].icon !== 32) throw new Error(JSON.stringify(seen[3]));
+  });
+  step('welcome: the answers are saved', () => {
+    const { setup, places, workHours } = store.data;
+    if (setup !== 'standOnly' || places.join() !== 'standOnly,home' || workHours.start !== '07:30' || paceOf(store.data) !== 'gentle') throw new Error(JSON.stringify({ setup, places, workHours }));
+    if (scheduler.posture() !== 'stand') throw new Error(`posture ${scheduler.posture()}`);
+  });
+  const behind = await settingsWin.webContents.executeJavaScript(`document.querySelector('[name="setup"]:checked').value + ' ' + document.querySelector('[data-path="workHours.start"]').value`);
+  await js(`document.getElementById('try').click(); return true;`);
+  await wait(800);
+  await capture(welcomeWin, 'welcome-done', shots);
+  step('welcome: Settings follows and the sample shows', () => {
+    if (behind !== 'standOnly 07:30') throw new Error(`Settings shows ${behind}`);
+    if (!popupWin.isVisible() || !currentReminder || !currentReminder.test || currentReminder.kind !== 'rest') throw new Error(`pop-up shows ${currentReminder && currentReminder.kind}`);
+  });
+  await popupWin.webContents.executeJavaScript(`document.getElementById('done').click()`);
+  openAgain(); // opened again meanwhile: it stays in front instead of Settings
+  js(`document.getElementById('next').click(); return true;`).catch(() => {}); // Done closes the window
+  await waitUntil(() => !welcomeWin);
+  step('welcome: Done closes it', () => {
+    if (welcomeWin) throw new Error('still open');
+  });
+  const saved = store.save(normal);
+  scheduler.updateSettings(saved, new Date());
+  pushSettingsToWindow(saved);
 }
 
 /** A newer release shows in the tray and Settings. Uses a made-up release list: the self-test never goes online. */
@@ -1238,6 +1506,24 @@ async function selfTestWater(step, shots) {
     if (scheduler.state.stats.glasses !== glasses + 1) throw new Error(`glasses ${glasses} -> ${scheduler.state.stats.glasses}`);
     if (currentReminder && currentReminder.kind === 'water') throw new Error('water pop-up still showing');
   });
+  // Esc, or closing the window with the keyboard: put away, but nobody said they drank.
+  for (const [how, dismiss] of [
+    ['Esc', () => popupWin.webContents.executeJavaScript(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); true`)],
+    ['closing the window', () => popupWin.destroy()],
+  ]) {
+    showReminder(scheduler.waterCard());
+    await wait(800);
+    const shown = popupWin.isVisible() && currentReminder && currentReminder.kind === 'water';
+    const { auto } = scheduler.state.stats.responses.water;
+    await dismiss();
+    await wait(300);
+    step(`water: ${how} is not a glass`, () => {
+      if (!shown) throw new Error('the pop-up did not show');
+      if (scheduler.state.stats.glasses !== glasses + 1) throw new Error(`glasses ${glasses + 1} -> ${scheduler.state.stats.glasses}`);
+      if (scheduler.state.stats.responses.water.auto !== auto + 1) throw new Error('not recorded as closed without an answer');
+      if (currentReminder) throw new Error('water pop-up still showing');
+    });
+  }
   const item = buildMenu().items.find((i) => i.label === 'I drank a glass of water');
   step('water: tray item counts one', () => {
     if (!item) throw new Error(`no tray item in ${JSON.stringify(menuLabels())}`);
@@ -1286,10 +1572,12 @@ async function selfTestBreak(step, shots) {
     if (!/^\+0:0\d$/.test(ui.left)) throw new Error(`timer shows ${ui.left}`);
     if (menuLabels()[0] !== "On a break for 25m: click Done when you're back") throw new Error(menuLabels()[0]);
     if (popupQueue.length) throw new Error(`${popupQueue[0].kind} waiting behind it`);
+    if (trayShows.state !== 'break') throw new Error(`the tray shows ${trayShows.state}`);
   });
   await popupWin.webContents.executeJavaScript(`document.getElementById('done').click()`);
   await wait(400);
   step('break: Done counts 25 min of break, and sitting starts now', () => {
+    if (trayShows.state !== 'normal') throw new Error(`the tray still shows ${trayShows.state}`);
     const got = st.stats.breakMin - breakMin;
     if (Math.abs(got - 25) > 0.5) throw new Error(`break ${got} min`);
     if (st.stats.sitMin - sitMin > 0.1) throw new Error(`sitting +${st.stats.sitMin - sitMin} min`);
@@ -1432,7 +1720,7 @@ async function selfTestCalls(step, shots) {
   const [miniW, miniH] = popupWin.getSize();
   step('calls: a tiny sit or stand pop-up in a call, everything else waits', () => {
     if (!currentReminder || !currentReminder.mini || !popupWin.isVisible() || popupQueue.length) throw new Error(`pop-up shows ${currentReminder && currentReminder.kind}`);
-    if (lastMode !== 'call') throw new Error(`mode ${lastMode}`);
+    if (lastMode !== 'call' || trayShows.state !== 'call') throw new Error(`mode ${lastMode}, the tray shows ${trayShows.state}`);
     if (JSON.stringify(standAsk) !== JSON.stringify({ title: 'Time to stand?', info: 'Sitting for 25m', buttons: ['Standing', 'Still sitting'], fits: true })) throw new Error(JSON.stringify(standAsk));
     if (miniW > 260 || miniH > 90) throw new Error(`${miniW} x ${miniH}`);
     if (scheduler.posture() !== 'sit') throw new Error(`posture ${scheduler.posture()} before the answer`);
@@ -1766,13 +2054,13 @@ function runSelfTest() {
       .then(() => capture(settingsWin, 'settings-bottom', shots))
       .then(() =>
         settingsWin.webContents.executeJavaScript(
-          `(() => { const r = document.querySelector('input[name="setup"][value="home"]'); r.checked = true; r.dispatchEvent(new Event('change')); window.scrollTo(0, 0); return true; })()`,
+          `(() => { document.querySelector('[name="place"][value="home"]').click(); document.querySelector('[name="setup"][value="home"]').click(); window.scrollTo(0, 0); return true; })()`,
         ),
       )
       .then(() => waitUntil(() => store.data.setup === 'home'))
       .then(() => {
         step('setup switch applies', () => {
-          if (store.data.setup !== 'home') throw new Error(`setup is ${store.data.setup}`);
+          if (store.data.setup !== 'home' || store.data.places.join() !== 'sitStand,home') throw new Error(`setup is ${store.data.setup} of ${store.data.places}`);
           if (!scheduler.isSingle() || scheduler.posture() !== 'sit') throw new Error('scheduler not on the home cycle');
           if (!buildMenu().items.some((i) => i.label === 'I just moved')) throw new Error('tray has no "I just moved"');
         });
@@ -1780,6 +2068,10 @@ function runSelfTest() {
       .then(() => capture(settingsWin, 'settings-top-home', shots))
       .then(() => SELFTEST_SETUPS.reduce((p, t) => p.then(() => selfTestSetup(t, step, shots)), Promise.resolve()))
       .then(() => SELFTEST_TABS.reduce((p, tab) => p.then(() => selfTestTab(tab, step, shots)), Promise.resolve()))
+      .then(() => selfTestPace(step, shots))
+      .then(() => selfTestWelcome(step, shots))
+      .then(() => selfTestTray(step))
+      .then(() => selfTestPlaces(step, shots))
       .then(() => selfTestUpdate(step, shots))
       .then(() => selfTestFullScreen(step, shots))
       .then(() => selfTestWater(step, shots))

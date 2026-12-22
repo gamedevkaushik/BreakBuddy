@@ -18,6 +18,12 @@ const CYCLE_KINDS = ['stand', 'move', 'rest'];
 const BIG_BREAKS = ['long', 'meal'];
 /** The tiny pop-ups in a call at a sit-stand desk: "Time to sit?" and "Sitting or standing?" ("Time to stand?" is 'stand'). */
 const CALL_ASKS = ['sit', 'posture'];
+/** Short names of the places to work, for the tray and the question at the start of the day. */
+const PLACES = { sitStand: 'Sit-stand desk', sitOnly: 'Sitting desk', standOnly: 'Standing desk', home: 'Sofa or chair' };
+/** "Where are you working today?" stays this long without an answer, then the last place counts. */
+const ASK_PLACE_SEC = 300;
+/** The line an eye break becomes when it joins a stand / move / rest reminder. */
+const EYES_TOO = 'Eyes too: look about 6 m (20 ft) away for 20 seconds.';
 
 function parseHM(s) {
   const [h, m] = s.split(':').map(Number);
@@ -114,6 +120,9 @@ class Scheduler {
       offHours: false,
       awaySince: null,
       snoozed: [],
+      // "Where are you working today?": 'now' (asked as soon as they're at the computer), 'back' (a day that began at midnight,
+      // perhaps in the middle of work: once they come back from time away) or null.
+      placeDue: null,
       shiftId: 0,
       shiftKey: null,
       mealsShown: new Set(),
@@ -154,6 +163,10 @@ class Scheduler {
   /** What the user did with a reminder on screen: done | snoozed | kept | skipped | auto. "Try one" samples don't count. */
   recordResponse(reminder, outcome, now = new Date()) {
     if (!reminder || reminder.test || !OUTCOMES.includes(outcome)) return false;
+    if (reminder.kind === 'place') {
+      if (this.askedKind() === 'place') this.state.asked = null; // no answer: the last place counts
+      return false; // about the app, not a break: not in the history
+    }
     const r = this.state.stats.responses[reminder.kind];
     if (!r) return false;
     r[outcome] += 1;
@@ -198,7 +211,7 @@ class Scheduler {
   shown(reminder, now = new Date()) {
     const st = this.state;
     const a = st.asked;
-    if (!a || reminder.test || reminder.kind !== a.kind || a.kind === 'stand' || CALL_ASKS.includes(a.kind) || a.shownAt) return;
+    if (!a || reminder.test || reminder.kind !== a.kind || a.kind === 'stand' || a.kind === 'place' || CALL_ASKS.includes(a.kind) || a.shownAt) return;
     a.before = { phase: st.phase, phaseStart: st.phaseStart, phaseDue: st.phaseDue, autoFrom: st.autoFrom };
     if (CYCLE_KINDS.includes(a.kind)) {
       const from = this.cycleFrom(a.kind);
@@ -280,6 +293,7 @@ class Scheduler {
     }
     if (a.mealKey) st.mealsShown.delete(a.mealKey);
     if (a.kind === 'posture' && st.call) st.call.askPosture = true;
+    if (a.kind === 'place') st.placeDue = 'now';
     st.asked = null; // still due, so it's asked again
   }
 
@@ -385,6 +399,7 @@ class Scheduler {
       st.snoozed = Array.isArray(s.snoozed)
         ? s.snoozed.filter((x) => x && x.reminder && date(x.due, null)).map((x) => ({ due: date(x.due), reminder: x.reminder }))
         : [];
+      st.placeDue = s.asked && s.asked.kind === 'place' ? 'now' : ['now', 'back'].includes(s.placeDue) ? s.placeDue : null;
       st.shiftId = Number.isInteger(s.shiftId) ? s.shiftId : 0;
       st.shiftKey = typeof s.shiftKey === 'string' ? s.shiftKey : null;
       st.mealsShown = new Set(Array.isArray(s.mealsShown) ? s.mealsShown.filter((m) => typeof m === 'string') : []);
@@ -440,13 +455,15 @@ class Scheduler {
       st.autoFrom = null;
       this.dropSnoozedCycle();
     }
+    if (prev.setup !== settings.setup) st.placeDue = null; // they just said where they are
+    if (this.askedKind() === 'place' && !this.asksPlace()) st.asked = null;
     if (st.call && !this.asksInCall()) {
       // Pop-ups in calls switched off (or another setup) with one open: it goes, and the usual posture counts.
       st.call.askPosture = false;
       if (this.askedKind() === 'posture') this.enterPhase(this.workPosture(), now);
       else if (st.asked && !BIG_BREAKS.includes(st.asked.kind)) st.asked = null;
     }
-    if (!sameJSON(prev.eyes, settings.eyes)) st.lastEye = now;
+    if (prev.eyes.enabled !== settings.eyes.enabled || prev.eyes.everyMin !== settings.eyes.everyMin) st.lastEye = now;
     if (prev.longBreak.enabled !== settings.longBreak.enabled || prev.longBreak.everyMin !== settings.longBreak.everyMin) {
       st.lastLong = now;
     }
@@ -530,6 +547,27 @@ class Scheduler {
     st.stats = Scheduler.emptyStats();
     st.lastWater = now;
     if (resetTimers) this.reset(now, true);
+    st.placeDue = resetTimers ? 'now' : 'back';
+  }
+
+  /** Someone who works in more than one place is asked which, at the start of the working day. */
+  asksPlace() {
+    const { places, askPlace } = this.settings;
+    return askPlace && places.length > 1 && this.asksOnScreen('place');
+  }
+
+  /** The question: a tiny pop-up with a button per place, the last one highlighted. */
+  placeCard() {
+    const { places, setup } = this.settings;
+    return {
+      kind: 'place',
+      title: 'Where are you working today?',
+      lines: [],
+      mini: true,
+      sticky: false,
+      closeSec: ASK_PLACE_SEC,
+      choices: places.map((p) => ({ label: PLACES[p], place: p, primary: p === setup })),
+    };
   }
 
   pause(until, now = new Date()) {
@@ -780,6 +818,7 @@ class Scheduler {
       if (st.asked) this.holdMeals(now);
       return { reminders: out, mode: 'away' };
     }
+    if (st.placeDue === 'back' && (st.awaySince || gapMin >= cfg.idle.resetMin)) st.placeDue = 'now';
     if (st.awaySince) {
       const away = (now - st.awaySince) / MIN;
       st.awaySince = null;
@@ -794,6 +833,15 @@ class Scheduler {
     if (st.asked) {
       this.holdMeals(now);
       return { reminders: out, mode: 'active' };
+    }
+
+    // The start of the working day, for someone who works in more than one place.
+    if (st.placeDue === 'now') {
+      st.placeDue = null;
+      if (this.asksPlace()) {
+        this.ask('place');
+        return { reminders: [this.placeCard()], mode: 'active' };
+      }
     }
 
     // Snoozed reminders come back first.
@@ -867,25 +915,17 @@ class Scheduler {
       cycle = this.isSingle() ? this.advanceSingle(now) : this.advanceSitStand(now);
     }
 
-    // 20-20-20, folded into a cycle reminder when they coincide
-    if (cfg.eyes.enabled && (now - st.lastEye) / MIN >= cfg.eyes.everyMin) {
-      if (cycle) {
-        cycle.lines.push('Eyes too: look about 6 m (20 ft) away for 20 seconds.');
-        st.lastEye = now;
-        st.stats.eyes += 1;
-      } else if (!this.cycleReminderWithin(now, 3)) {
-        out.push({
-          kind: 'eyes',
-          title: '20-20-20 eye break',
-          lines: ['Look at something about 6 m (20 ft) away for 20 seconds.', this.nextTip()],
-          sticky: false,
-          countdownSec: 20,
-        });
-        st.lastEye = now;
-        st.stats.eyes += 1;
-      }
-    } else if (cycle && cycle.kind === 'stand') {
-      cycle.lines.push('Shift your weight now and then, and don\'t lock your knees.');
+    // 20-20-20 on its own, unless it's part of a cycle reminder: this one (foldEyes) or one that comes soon
+    if (!cycle && this.eyesDue(now) && !this.eyesJoinCycle(now)) {
+      out.push({
+        kind: 'eyes',
+        title: '20-20-20 eye break',
+        lines: ['Look at something about 6 m (20 ft) away for 20 seconds.', this.nextTip()],
+        sticky: false,
+        countdownSec: 20,
+      });
+      st.lastEye = now;
+      st.stats.eyes += 1;
     }
     if (cycle) out.push(cycle);
 
@@ -1042,14 +1082,17 @@ class Scheduler {
     if (st.phase === 'sit') {
       const from = this.cycleFrom('stand');
       this.startCycle('stand', from, now);
-      const lines = [`Raise the desk and stand for ${ss.standMin} minutes.`];
+      const lines = [
+        `Raise the desk and stand for ${ss.standMin} minutes.`,
+        this.foldEyes(now) || "Shift your weight now and then, and don't lock your knees.",
+      ];
       if (spent >= ss.sitMin + 2) lines.unshift(`You've been sitting for ${fmtMin(spent)}.`);
       return { kind: 'stand', title: 'Time to stand', lines, sticky: true, keepGoing: this.keepGoingOffer(from, now) };
     } else if (st.phase === 'stand') {
       const from = this.cycleFrom('move');
       this.startCycle('move', from, now);
+      const lines = [this.nextStretch(), this.foldEyes(now), 'Then lower the desk and sit.'].filter(Boolean);
       st.lastEye = now; // moving around rests the eyes too
-      const lines = [this.nextStretch(), 'Then lower the desk and sit.'];
       if (spent >= ss.standMin + 2) lines.unshift(`You've been standing for ${fmtMin(spent)}.`);
       return {
         kind: 'move',
@@ -1062,6 +1105,7 @@ class Scheduler {
     } else {
       // move -> sit. autoFrom stays 'stand', so "I kept standing" still works after the move.
       this.enterPhase('sit', now);
+      st.lastEye = now; // as with Done (finishBreak)
       return null;
     }
   }
@@ -1075,18 +1119,21 @@ class Scheduler {
     if (st.phase !== work) {
       // Break over. autoFrom stays, so "I didn't move" still works afterwards.
       this.enterPhase(work, now);
+      st.lastEye = now; // as with Done (finishBreak)
       return null;
     }
     const spent = (now - st.phaseStart) / MIN;
     const brk = this.breakPhase();
     const from = this.cycleFrom(brk);
     this.startCycle(brk, from, now);
+    const eyes = this.foldEyes(now);
     st.lastEye = now; // moving around rests the eyes too
     const text = breakCopy(setup, c.breakMin);
     const lines = [];
     if (spent >= c.workMin + 2) lines.push(`You've been ${work === 'sit' ? 'sitting' : 'standing'} for ${fmtMin(spent)}.`);
     if (text.before) lines.push(text.before);
     lines.push(this.nextStretch());
+    if (eyes) lines.push(eyes);
     if (text.after) lines.push(text.after);
     return {
       kind: brk,
@@ -1096,6 +1143,31 @@ class Scheduler {
       countdownSec: c.breakMin * 60,
       keepGoing: this.keepGoingOffer(from, now),
     };
+  }
+
+  eyesDue(now) {
+    const { eyes } = this.settings;
+    return eyes.enabled && (now - this.state.lastEye) / MIN >= eyes.everyMin;
+  }
+
+  /** The eye break that is due becomes a line of the cycle reminder coming up now. null when none is due. */
+  foldEyes(now) {
+    if (!this.eyesDue(now)) return null;
+    this.state.lastEye = now;
+    this.state.stats.eyes += 1;
+    return EYES_TOO;
+  }
+
+  /**
+   * Does the next eye break wait for the next cycle reminder, instead of a pop-up of its own shortly before it?
+   * With eyes.combine it waits up to half its interval (every 20 min: 10 min), counted from when it's due, so one that
+   * is already late, or a posture you keep for longer, doesn't put it off. Without, only when the two all but coincide.
+   */
+  eyesJoinCycle(now) {
+    if (this.cycleReminderWithin(now, 3)) return true;
+    const { eyes, sitStand } = this.settings;
+    if (!eyes.combine || !sitStand.enabled || this.isBreakPhase()) return false;
+    return (this.state.phaseDue - this.state.lastEye) / MIN <= eyes.everyMin * 1.5;
   }
 
   cycleReminderWithin(now, minutes) {
@@ -1217,6 +1289,7 @@ class Scheduler {
     }
     if (!this.isBreakPhase()) st.stats.move += 1; // a break in progress was already counted
     this.enterPhase(this.workPosture(), now);
+    st.lastEye = now; // moving around rests the eyes too
     st.autoFrom = null;
     return true;
   }
@@ -1303,21 +1376,50 @@ class Scheduler {
     }
     if (this.askedKind() === 'posture') return ['Are you sitting or standing? See the small pop-up'];
     if (this.onBreak()) return [`On a break for ${fmtMin(Math.floor((now - st.asked.shownAt) / MIN))}: click Done when you're back`];
-    const lines = [];
+    const lines = this.upcoming(now).map((u) => `${u.label} in ${fmtMin((u.due - now) / MIN)}`);
+    if (cfg.sitStand.enabled && this.askedKind() === 'stand') lines.unshift('Time to stand: click Done once you do');
+    if (this.askedKind() === 'place') lines.unshift('Where are you working today? See the small pop-up');
+    if (cfg.water.enabled) lines.push(this.waterStatus(now));
+    return lines;
+  }
+
+  /** The timers that are running, as { label, due }: the movement cycle first, then eyes and the long break. */
+  upcoming(now) {
+    const cfg = this.settings;
+    const st = this.state;
+    const list = [];
     const snoozedCycle = st.snoozed.find((s) => CYCLE_KINDS.includes(s.reminder.kind));
-    if (cfg.sitStand.enabled && this.askedKind() === 'stand') {
-      lines.push('Time to stand: click Done once you do');
-    } else if (cfg.sitStand.enabled) {
+    if (cfg.sitStand.enabled && this.askedKind() !== 'stand') {
       const next = this.isSingle()
         ? { sit: 'Move', stand: 'Rest', move: 'Sit', rest: 'Stand' }[st.phase]
         : { sit: 'Stand', stand: 'Move', move: 'Sit' }[st.phase];
       const due = snoozedCycle ? Math.max(snoozedCycle.due, st.phaseDue) : st.phaseDue;
-      lines.push(`${next} in ${fmtMin((due - now) / MIN)}`);
+      list.push({ label: next, due: Number(due) });
     }
-    if (cfg.eyes.enabled) lines.push(`Eye break in ${fmtMin(cfg.eyes.everyMin - (now - st.lastEye) / MIN)}`);
-    if (cfg.longBreak.enabled) lines.push(`Long break in ${fmtMin(cfg.longBreak.everyMin - (now - st.lastLong) / MIN)}`);
-    if (cfg.water.enabled) lines.push(this.waterStatus(now));
-    return lines;
+    if (cfg.eyes.enabled) {
+      // One that joins the next cycle reminder comes when that does.
+      const own = st.lastEye.getTime() + cfg.eyes.everyMin * MIN;
+      const due = this.eyesJoinCycle(now) ? Math.max(own, st.phaseDue, snoozedCycle ? snoozedCycle.due : 0) : own;
+      list.push({ label: 'Eye break', due: Number(due) });
+    }
+    if (cfg.longBreak.enabled) list.push({ label: 'Long break', due: st.lastLong.getTime() + cfg.longBreak.everyMin * MIN });
+    return list;
+  }
+
+  /** Which icon the tray shows: 'paused', 'call', 'break' or 'normal'. Checked in the same order as status(), so they agree. */
+  trayState(mode = 'active') {
+    if (this.isPaused()) return 'paused';
+    if (mode === 'off-hours' || mode === 'away') return 'normal';
+    if (this.inCall()) return 'call';
+    // A movement break shown as a notification only: nothing to answer, its timer ends it.
+    return this.onBreak() || ['move', 'rest'].includes(this.posture()) ? 'break' : 'normal';
+  }
+
+  /** The countdown in the macOS menu bar: the time in the first line of status(), or '' when nothing is counting down. */
+  countdown(now = new Date(), mode = 'active') {
+    if (this.trayState(mode) !== 'normal' || mode === 'off-hours' || mode === 'away' || this.askedKind()) return '';
+    const [next] = this.upcoming(now);
+    return next ? fmtMin((next.due - now) / MIN) : '';
   }
 
   waterStatus(now) {
@@ -1327,4 +1429,4 @@ class Scheduler {
   }
 }
 
-module.exports = { Scheduler, CALL_MAX_MIN, BREAK_MAX_MIN, isWorkingTime, shiftDayKey, fmtMin, parseHM, breakCopy };
+module.exports = { Scheduler, PLACES, CALL_MAX_MIN, BREAK_MAX_MIN, EYES_TOO, isWorkingTime, shiftDayKey, fmtMin, parseHM, breakCopy };

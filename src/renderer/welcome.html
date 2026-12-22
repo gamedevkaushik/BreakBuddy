@@ -1,0 +1,105 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; style-src 'self'; script-src 'self'; img-src 'self' data:" />
+  <title>Welcome to BreakBuddy</title>
+  <link rel="stylesheet" href="settings.css" />
+  <link rel="stylesheet" href="welcome.css" />
+</head>
+<body>
+  <header class="top">
+    <img src="../../assets/icon.png" alt="" class="logo" />
+    <div>
+      <h1>Welcome to BreakBuddy</h1>
+      <p class="sub" id="progress" aria-live="polite"></p>
+    </div>
+  </header>
+
+  <form id="form">
+    <main>
+      <section data-step="setup">
+        <h2 tabindex="-1">Where do you work?</h2>
+        <p class="hint">Tick every place that applies. Your reminders and movements are matched to it.</p>
+        <div class="choices" role="group" aria-label="Where do you work?">
+          <label class="choice"><input type="checkbox" name="place" value="sitStand" />
+            <span><b>Sit-stand desk</b><small>Alternate sitting and standing, with a short move in between.</small></span></label>
+          <label class="choice"><input type="checkbox" name="place" value="sitOnly" />
+            <span><b>Sitting desk</b><small>Get up and move regularly to break up long sitting.</small></span></label>
+          <label class="choice"><input type="checkbox" name="place" value="standOnly" />
+            <span><b>Standing desk, no chair</b><small>Rest your legs regularly: sit, perch or walk.</small></span></label>
+          <label class="choice"><input type="checkbox" name="place" value="home" />
+            <span><b>Sofa, bed or any chair</b><small>Get up often and change position.</small></span></label>
+        </div>
+        <div id="now" hidden>
+          <h3>Where are you now?</h3>
+          <div class="chips" role="radiogroup" aria-label="Where are you now?">
+            <label class="choice"><input type="radio" name="setup" value="sitStand" /> Sit-stand desk</label>
+            <label class="choice"><input type="radio" name="setup" value="sitOnly" /> Sitting desk</label>
+            <label class="choice"><input type="radio" name="setup" value="standOnly" /> Standing desk</label>
+            <label class="choice"><input type="radio" name="setup" value="home" /> Sofa or chair</label>
+          </div>
+          <p class="hint">BreakBuddy asks this at the start of each working day, and you can switch from its menu.</p>
+        </div>
+      </section>
+
+      <section data-step="hours" hidden>
+        <h2 tabindex="-1">When do you work?</h2>
+        <p class="hint">You only get reminders during these hours.</p>
+        <div id="hours">
+          <div class="days" id="days" role="group" aria-label="Working days"></div>
+          <div class="row">
+            <label>Start <input type="time" id="start" /></label>
+            <label>End <input type="time" id="end" /></label>
+          </div>
+        </div>
+        <p class="hint" id="hoursHint" aria-live="polite"></p>
+        <label class="inline"><input type="checkbox" id="anytime" /> No fixed hours: remind me whenever I'm at the computer</label>
+      </section>
+
+      <section data-step="pace" hidden>
+        <h2 tabindex="-1">How often should BreakBuddy remind you?</h2>
+        <p class="hint">Not sure? Start with Gentle or Balanced and see how it feels.</p>
+        <div class="choices" role="radiogroup" aria-label="How often should BreakBuddy remind you?">
+          <label class="choice"><input type="radio" name="pace" value="gentle" />
+            <span><b>Gentle</b><small data-pace="gentle"></small></span></label>
+          <label class="choice"><input type="radio" name="pace" value="balanced" />
+            <span><b>Balanced</b><small data-pace="balanced"></small></span></label>
+          <label class="choice"><input type="radio" name="pace" value="frequent" />
+            <span><b>Frequent</b><small data-pace="frequent"></small></span></label>
+        </div>
+      </section>
+
+      <section data-step="done" hidden>
+        <h2 tabindex="-1">You're all set</h2>
+        <p class="hint">BreakBuddy runs quietly in the background and starts by itself when you sign in.</p>
+        <div class="card find">
+          <span class="tray"><img id="trayIcon" alt="The BreakBuddy icon: a small desk" width="16" height="16" /></span>
+          <div>
+            <b>Where to find it</b>
+            <p class="hint" id="where"></p>
+            <p class="hint">Can't find it? Open BreakBuddy again and its settings come up.</p>
+          </div>
+        </div>
+        <div class="card find">
+          <div>
+            <b>See what a reminder looks like</b>
+            <p class="hint" id="tryHint" aria-live="polite">It's only a sample and doesn't count.</p>
+            <button type="button" class="ghost" id="try">Show me a reminder</button>
+          </div>
+        </div>
+      </section>
+    </main>
+
+    <footer class="bottom">
+      <button type="button" class="ghost" id="skip">Skip</button>
+      <button type="button" class="ghost" id="all" hidden>All settings…</button>
+      <span class="space"></span>
+      <button type="button" class="ghost" id="back" hidden>Back</button>
+      <button type="submit" class="primary" id="next">Next</button>
+    </footer>
+  </form>
+  <script src="common.js"></script>
+  <script src="welcome.js"></script>
+</body>
+</html>

@@ -1,34 +1,13 @@
 'use strict';
 
-const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
-const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
-
 let settings = null;
 let defaults = null;
 let saveTimer = null;
+let paces = null; // { gentle: { 'sitStand.sitMin': 45, ... }, balanced, frequent }
+let ownTimes = null; // the times you set yourself, to go back to after picking one of those
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
-
-function getPath(obj, p) {
-  return p.split('.').reduce((o, k) => (o == null ? o : o[k]), obj);
-}
-function setPath(obj, p, v) {
-  const keys = p.split('.');
-  const last = keys.pop();
-  const target = keys.reduce((o, k) => o[k], obj);
-  target[last] = v;
-}
-
-function toMin(hm) {
-  const [h, m] = hm.split(':').map(Number);
-  return h * 60 + m;
-}
-function duration(min) {
-  const h = Math.floor(min / 60);
-  const m = min % 60;
-  return h ? (m ? `${h} h ${m} min` : `${h} h`) : `${m} min`;
-}
 
 function render() {
   for (const el of $$('[data-path]')) {
@@ -37,10 +16,32 @@ function render() {
     else if (el.type === 'radio') el.checked = el.value === v;
     else el.value = v;
   }
+  renderPlaces();
   renderDays();
   renderMeals();
   renderIgnoredApps();
   renderHints();
+}
+
+/** The places you work are ticked; with more than one, where you are now is chosen below them. */
+function renderPlaces() {
+  for (const el of $$('[name="place"]')) el.checked = settings.places.includes(el.value);
+  for (const el of $$('[name="setup"]')) el.closest('label').hidden = !settings.places.includes(el.value);
+  $('#now').hidden = settings.places.length < 2;
+  $('#placeHint').textContent = '';
+}
+
+function changePlaces(el) {
+  const places = $$('[name="place"]:checked').map((p) => p.value);
+  if (!places.length) {
+    el.checked = true;
+    $('#placeHint').textContent = 'Tick the other place first, then untick this one.';
+    return;
+  }
+  settings.places = places;
+  if (!places.includes(settings.setup)) [settings.setup] = places; // not there any more
+  render();
+  queueSave();
 }
 
 function renderIgnoredApps() {
@@ -63,18 +64,36 @@ function renderIgnoredApps() {
   );
 }
 
+// ------------------------------------------------------------ how often
+
+async function renderPace() {
+  const pace = await window.bb.paceOf(settings);
+  for (const r of $$('input[name="pace"]')) r.checked = r.value === pace;
+  $('#ownPace').hidden = pace !== 'custom' && !ownTimes;
+  for (const el of $$('[data-pace]')) {
+    const name = el.dataset.pace;
+    const times = name !== 'custom' ? paces[name] : pace !== 'custom' && ownTimes;
+    el.textContent = PACE_NOTE[name] + describeTimes(settings, (p) => (times ? times[p] : getPath(settings, p)));
+  }
+}
+
+async function choosePace(name) {
+  clearTimeout(saveTimer); // saved below, together with whatever was waiting
+  if (name === 'custom') {
+    for (const [p, v] of Object.entries(ownTimes || {})) setPath(settings, p, v);
+  } else {
+    if ((await window.bb.paceOf(settings)) === 'custom') ownTimes = Object.fromEntries(Object.keys(paces[name]).map((p) => [p, getPath(settings, p)]));
+    settings = await window.bb.applyPace(settings, name);
+  }
+  render();
+  queueSave();
+}
+
 function renderHints() {
+  renderPace();
   for (const el of $$('[data-dep]')) el.classList.toggle('off', !getPath(settings, el.dataset.dep));
 
-  const wh = settings.workHours;
-  const s = toMin(wh.start);
-  const e = toMin(wh.end);
-  let len = e - s;
-  if (len <= 0) len += 24 * 60;
-  $('#shiftHint').textContent =
-    s === e
-      ? 'Start and end are the same: reminders run all day on the chosen days.'
-      : `${duration(len)} session${e <= s ? ', ending after midnight' : ''}.`;
+  $('#shiftHint').textContent = describeShift(settings.workHours);
 
   for (const el of $$('[data-setup]')) el.hidden = el.dataset.setup !== settings.setup;
   // "Try one": only the sit-stand desk has a stand reminder; a standing desk rests instead of moving.
@@ -82,6 +101,7 @@ function renderHints() {
   const callPopups = (settings.setup === 'sitStand' && settings.calls.askPosture) || settings.calls.water;
   $('[data-test="call"]').hidden = !settings.calls.enabled || !callPopups;
   $('#askPosture').hidden = settings.setup !== 'sitStand';
+  $('#askPlaceNote').hidden = settings.reminders.style !== 'notification';
   $('[data-test="move"]').textContent = settings.setup === 'standOnly' ? 'Rest' : 'Move';
 
   const fs = settings.fullScreen;
@@ -99,25 +119,10 @@ function renderHints() {
 }
 
 function renderDays() {
-  const box = $('#days');
-  box.replaceChildren(
-    ...DAY_ORDER.map((d) => {
-      const b = document.createElement('button');
-      b.type = 'button';
-      b.className = 'day';
-      b.textContent = DAY_NAMES[d];
-      b.setAttribute('aria-pressed', String(settings.workHours.days.includes(d)));
-      b.addEventListener('click', () => {
-        const set = new Set(settings.workHours.days);
-        if (set.has(d)) set.delete(d);
-        else set.add(d);
-        settings.workHours.days = [...set].sort();
-        renderDays();
-        queueSave();
-      });
-      return b;
-    }),
-  );
+  dayButtons($('#days'), settings.workHours.days, (days) => {
+    settings.workHours.days = days;
+    queueSave();
+  });
 }
 
 function renderMeals() {
@@ -532,11 +537,15 @@ function wire() {
     if (el.type === 'number') el.addEventListener('blur', () => (el.value = getPath(settings, el.dataset.path)));
   }
 
+  for (const el of $$('[name="place"]')) el.addEventListener('change', () => changePlaces(el));
+
   $('#addMeal').addEventListener('click', () => {
     settings.meals.push({ time: '12:00', label: 'Meal' });
     renderMeals();
     queueSave();
   });
+
+  for (const r of $$('input[name="pace"]')) r.addEventListener('change', () => choosePace(r.value));
 
   for (const b of $$('[data-test]')) b.addEventListener('click', () => window.bb.testReminder(b.dataset.test));
 
@@ -569,7 +578,9 @@ function wire() {
   const data = await window.bb.getSettings();
   settings = data.settings;
   defaults = data.defaults;
+  paces = data.paces;
   $('#devHint').hidden = data.isPackaged;
+  $('#menuBar').hidden = data.platform !== 'darwin'; // only macOS can show text beside the icon
   const meta = $('#meta');
   meta.textContent = `Version ${data.version} · `;
   const a = document.createElement('a');
@@ -586,7 +597,7 @@ function wire() {
   wireReport();
   let tab = 'setup';
   try {
-    tab = new URLSearchParams(location.search).get('tab') || (data.firstRun ? 'setup' : localStorage.getItem(TAB_KEY)) || 'setup';
+    tab = new URLSearchParams(location.search).get('tab') || localStorage.getItem(TAB_KEY) || 'setup';
   } catch {
     /* storage unavailable */
   }

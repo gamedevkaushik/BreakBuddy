@@ -15,7 +15,7 @@ npm run dist:mac          # build .dmg on a Mac; dist:win / dist:linux on those 
 ```
 
 Headless smoke test (used in CI on Linux): `BREAKBUDDY_SELFTEST=/tmp/bbtest xvfb-run -a npx electron --no-sandbox --disable-gpu .`
-It opens the tray, a pop-up and the settings window, edits a setting and switches the setup through the UI, then for each
+It opens the tray, a pop-up and the settings window, edits a setting, switches the setup and picks a pace ("How often") through the UI, clicks through the first-run welcome, checks the tray icon for paused (and the macOS countdown), answers "Where are you working today?" and switches between two places, then for each
 setup switches from the tray, shows its cycle reminder in the real pop-up and undoes it from the tray, clicks every
 Settings tab, sets a water goal and counts glasses from the water pop-up and the tray, fakes a call (reminders wait, the
 pop-up is put away, the tiny sit or stand and water pop-ups are answered, an update notice waits, the catch-up comes after; a call during a break asks which it is) and asks the real microphone/camera check once, answers a 15-minute break
@@ -31,8 +31,8 @@ on Linux `capturePage()` of a hidden window never settles.
 - `src/scheduler.js`: **all timing logic**, pure (no Electron, no timers). `tick(now, idleSeconds)` returns the reminders to show.
   Movement cycle depends on `settings.setup`: `sitStand` sit -> stand -> move (`advanceSitStand`); the single-posture
   setups `sitOnly` (sit -> move), `standOnly` (stand -> rest) and `home` (sit -> move) use `cycles.<setup>` (`advanceSingle`).
-  `sitStand.enabled` switches the cycle on/off for every setup; `sitStand.graceMin` is shared. Sit-stand cycle, 20-20-20 eye breaks (merged into the stand reminder when they coincide, deferred if a cycle
-  reminder is <= 3 min away), long breaks, meals (once per working session, 30-min window), water (`waterReminder`:
+  `sitStand.enabled` switches the cycle on/off for every setup; `sitStand.graceMin` is shared. Sit-stand cycle, 20-20-20 eye breaks (`eyes.combine`, default on: one that is due waits for a cycle reminder that comes within
+  half its interval of when it was due and becomes its `EYES_TOO` line, `eyesJoinCycle()` / `foldEyes()`; off: only within 3 min. Tested in `test/eyes.test.js`), long breaks, meals (once per working session, 30-min window), water (`waterReminder`:
   every `water.everyMin` until `water.goal` glasses; it waits rather than pile onto another reminder: not with one, within
   3 min after one, during a movement break or 3 min before a cycle reminder; Done = "Drank a glass" = `drankWater()`,
   also in the tray; never full screen), end-of-day nudge, working
@@ -55,8 +55,18 @@ on Linux `capturePage()` of a hidden window never settles.
   `keepGoing()` / `continueFrom()` extend the current posture (capped by `maxSitMin`/`maxStandMin`);
   `setPosture()` corrects it: if the user ignored the last automatic switch (`autoFrom`), it is undone and the
   posture counts from its real start (next reminder no sooner than `graceMin`), otherwise the switch starts now. Test anything here in `test/scheduler.test.js` with simulated time.
+  Tray: `status()` is the text; `trayState(mode)` (normal / paused / call / break) picks the icon and must agree with it, so both check in
+  the same order; `countdown()` is the first timer of `upcoming()`. Tested in `test/trayState.test.js`.
+  Places: `settings.places` is every setup the user works in and always includes `setup`, the one now. With more than one,
+  `placeCard()` ("Where are you working today?", kind `place`, `mini`) comes at the start of the working day (`state.placeDue`; with no working
+  hours only after time away, never at midnight in the middle of work). It waits through `ask()` like the others, for 5 min; no answer = the last place. Not
+  in the history. main.js: `popup:place`, `placeItems()` in the tray. Tested in `test/places.test.js`.
 - `src/settings.js`: defaults, `normalize()` (merges, clamps, rejects junk; always run user input through it), and
   `SettingsStore` (atomic write to `settings.json` in Electron's userData folder).
+- `src/pace.js`: "How often" in Settings, pure: `PACES` (gentle / balanced / frequent: the times of every setup's cycle, eyes, long
+  breaks and water; balanced = `DEFAULTS`), `paceOf(settings)` (which one the times match, else `custom`) and `applyPace()` (all setups,
+  except another setup's own times). Never stored: the numbers are the settings. A new time that sets how often something comes belongs in
+  every pace. IPC `pace:of` / `pace:apply`. Tested in `test/pace.test.js`, with a simulated day per setup.
 - `src/history.js`: daily history, pure: one record per working day (`normalizeDay`, `addDay` merges a date, `prune` by
   `history.keepDays`), `HistoryStore` (`history.json`) and `TodayStore` (`today.json`). The scheduler keeps today's
   totals in `state.stats` (`sitMin`/`standMin`, `glasses`, counts of reminders shown, `responses[kind][done|snoozed|kept|skipped|auto]`),
@@ -98,8 +108,12 @@ on Linux `capturePage()` of a hidden window never settles.
   source recorded by `parecord` and a stand-in `/dev/video9` on Linux, the helper on macOS, and on Windows the privacy-log
   fallback plus (job `test-windows-audio`) the helper with a virtual sound card that `native/win/FakeMeeting.cs` records from.
   Not yet tried during a live call on Windows or Linux.
-- `src/main.js`: Electron main process: tray + menu (rebuilt every 15 s tick), pop-up window queue, system notifications,
-  idle via `powerMonitor.getSystemIdleTime()` plus lock-screen events, IPC handlers, first-run opens settings, self-test.
+- `assets/tray*.png`: one icon per state (`TRAY_ICONS` in main.js; `...Template` = black, for the macOS menu bar), drawn by
+  `scripts/make_icons.py`. The call sign is a handset on purpose: a camera or microphone would look as if BreakBuddy were recording.
+- `src/main.js`: Electron main process: tray + menu (rebuilt every 15 s tick; `showTrayState()` changes the icon only when the state does, and on macOS
+  shows the countdown if `tray.countdown` is on), pop-up window queue, system notifications,
+  idle via `powerMonitor.getSystemIdleTime()` plus lock-screen events, IPC handlers, first run opens the welcome (`openWelcome()`), self-test. Opening the app again
+  while it runs (`second-instance`; `activate` on macOS) brings up Settings (`openAgain()`): the way in when the tray icon can't be found.
 - `src/popupQueue.js`: pure pop-up queue rules: a newer reminder replaces an older one of the same kind
   (stand/move share a slot), so ignored pop-ups never pile up. A "Try one" sample shows in front of a real one, which comes back after it. Tested in `test/popupQueue.test.js`.
 - `src/presentation.js`: how a reminder is shown, pure: `presentation(reminder, settings)` -> pop-up / notification, or
@@ -116,7 +130,8 @@ on Linux `capturePage()` of a hidden window never settles.
 - `src/autostart.js`: start at login (`setLoginItemSettings` on Windows/macOS, `~/.config/autostart/*.desktop` on Linux).
 - `src/preload.js`: the only bridge to renderers (`window.bb`), contextIsolation + sandbox on.
 - `src/renderer/`: `break.*` (full-screen break: timer ring, movement, why it matters, hold-to-skip), `settings.*` (auto-saves on change, 400 ms debounce; six tabs: setup, schedule, breaks, reminders, history, general;
-  last tab kept in localStorage, `openSettings(tab)` opens on a given one) and `popup.*` (countdown, Done, Snooze, chime via Web Audio).
+  last tab kept in localStorage, `openSettings(tab)` opens on a given one), `welcome.*` (first run: setup, hours, pace, each saved with Next, then
+  the tray icon and a sample; shown once, also when closed halfway), `common.js` (shared by those two, tested in `test/common.test.js`) and `popup.*` (countdown, Done, Snooze, chime via Web Audio).
 - `src/content.js`: movement and tip library, each item tagged with the setups it suits (`movesFor(setup)`,
   `tipsFor(setup)`); rotated with a stride so the same body area doesn't repeat back to back. Standing-desk
   movements give the legs a rest (no calf raises, squats, marching, lunges); floor movements are home-only.
@@ -137,11 +152,11 @@ on Linux `capturePage()` of a hidden window never settles.
   `settings.html`/`settings.js` (bind with `data-path="section.key"`), add a test.
 - `appId` is `io.github.breakbuddy` (also used as the Windows AppUserModelID in main.js; keep them in sync).
 
-## Status (v0.4.2, Dec 2026)
+## Status (v0.4.5, Dec 2026)
 
 Pre-1.0: versions stay 0.x (GitHub pre-releases) until the owner decides it's ready for a public 1.0.
 
-Done: everything above; 212 unit tests passing; smoke test passing on Linux.
+Done: everything above; 263 unit tests passing; smoke test passing on Linux.
 **macOS:** runs from source and packaged (Apple silicon, Dec 2026; the self-test passes in both). Not yet checked on a Mac:
 opening a downloaded copy past Gatekeeper, the notifications permission, start at sign-in.
 Mac builds are signed ad hoc (`mac.identity: "-"`), not with an Apple certificate. Don't remove it without a real one:

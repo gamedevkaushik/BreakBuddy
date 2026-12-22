@@ -3,18 +3,23 @@
 Break reminders for long desk days, with first-class support for sit-stand desks.
 Runs quietly in the system tray (menu bar on macOS) on **Windows, macOS and Linux**.
 
-- **Made for your setup**: pick where you work and the cycle, wording, movements and tips follow. Switch any time from the tray (*Working at*):
+- **Made for where you work**: pick your place and the cycle, wording, movements and tips follow:
   - **Sit-stand desk**: sit, stand, move (default 20 / 8 / 2 minutes)
   - **Sitting desk**: stand up and move for 3 minutes after every 30 minutes of sitting
   - **Standing desk, no chair**: rest your legs for 5 minutes after every 30 minutes of standing, with leg-relief movements
-  - **Home (sofa, bed or any chair)**: get up and move every 25 minutes, with movements and tips that counter slumping
+  - **Sofa, bed or any chair**: get up and move every 25 minutes, with movements and tips that counter slumping
+- **More than one place?** Tick them all. BreakBuddy asks where you are at the start of the working day (you can turn that off), and
+  the tray menu switches with one click. Each place keeps its own times
 - **29 short movements**: neck, shoulders, back, chest, hips, legs, feet, wrists, eyes and walking, each matched to the setups it suits
 - **Keep going or correct it**: comfortable? *Keep sitting* / *Keep standing* adds 10 minutes (up to a limit you set). Didn't switch when reminded? Pick *Sitting* or *Standing* in the tray menu and the next reminder is based on when you really changed position
-- **20-20-20 eye breaks**: every 20 minutes look about 6 m (20 ft) away for 20 seconds
+- **Gentle, Balanced or Frequent**: one choice (Settings → Setup → *How often*) sets how often every reminder comes, so you don't have to
+  tune each time. Change any time yourself and it becomes *Your own times*
+- **20-20-20 eye breaks**: every 20 minutes look about 6 m (20 ft) away for 20 seconds. When it's nearly time to stand, move
+  or rest, the eye break is part of that reminder instead of a second pop-up (Settings → Breaks → *Combine with movement breaks*)
 - **Long breaks**: a 10-minute break away from the desk every 2.5 hours
 - **Meal breaks** at the times you choose
 - **Water reminders**: every hour until you reach your daily goal (8 glasses by default). Click *Drank a glass* on the
-  reminder, or *I drank a glass of water* in the tray menu, to count one
+  reminder, or *I drank a glass of water* in the tray menu, to count one. Esc puts the reminder away without counting
 - **Calls and meetings**: while an app is using your microphone or camera (Zoom, Teams, Slack, Discord, a meeting in
   the browser, ...), reminders wait, and one catch-up reminder comes when the call ends. BreakBuddy only asks the system
   whether the microphone or camera is in use; it never hears or sees anything. Settings → Reminders shows what it sees
@@ -37,6 +42,8 @@ Runs quietly in the system tray (menu bar on macOS) on **Windows, macOS and Linu
   hidden so you wait for the timer); *Lock until the timer ends* also comes back if you switch away. There's always an
   emergency exit: hold *Emergency? Hold to skip* (or Esc) for 3 seconds
 - **Pause** for 30 min / 1 h / 2 h / the rest of the session from the tray menu
+- **See it at a glance**: the tray icon changes to a pause sign when reminders are paused, a phone in a call and a cup on a
+  break. On macOS it can also show the time to your next reminder beside it (Settings → General, off by default)
 - **Start at sign-in**
 - **Remembers your day**: today's totals and timers survive a restart, a crash or an update, and BreakBuddy keeps a
   short summary of each day (active time, sitting, standing, calls, breaks, glasses of water, and what you did with each reminder) for a year by
@@ -49,7 +56,7 @@ Runs quietly in the system tray (menu bar on macOS) on **Windows, macOS and Linu
   check, which asks GitHub for the list of releases, sends nothing about you, and can be turned off (Settings → General)
 
 All of it is configurable in the **Settings** window (tray icon → Settings…), in six tabs:
-**Setup** (your desk and movement cycle), **Schedule** (working hours, stepping away, end of day),
+**Setup** (your desk, how often, and the movement cycle), **Schedule** (working hours, stepping away, end of day),
 **Breaks** (eyes, long breaks, meals, water), **Reminders** (pop-up, notification or full screen, chime, calls and meetings), **History** (week and
 month reports) and **General** (start at sign-in, updates, how long to keep history).
 
@@ -63,7 +70,9 @@ Download the installer for your system from the [Releases](../../releases) page.
 | macOS 12+ | `BreakBuddy-x.y.z-arm64.dmg` (Apple silicon) or `-x64.dmg` (Intel) | Unsigned builds: open it once with right-click → **Open**, or allow it in System Settings → Privacy & Security. |
 | Linux | `BreakBuddy-x.y.z-x86_64.AppImage` or `.deb` | AppImage: `chmod +x` and run. On GNOME, tray icons need the *AppIndicator* extension. |
 
-After installing, BreakBuddy opens its settings once. Set your working hours, close the window, and it keeps running from the tray.
+The first time it starts, BreakBuddy asks three things: where you work, your working hours, and how often to remind you. It then
+shows you where its tray icon is, and what a reminder looks like if you want to see one. After that it runs from the tray.
+Can't find the icon? Open BreakBuddy again and its settings come up.
 
 ## Using it
 
@@ -73,7 +82,7 @@ Click (Windows/Linux) or open (macOS) the tray icon to see what's coming next an
 - **I drank a glass of water**: count a glass toward today's goal
 - **I'm in a meeting** (30 min / 1 h / 2 h): hold reminders when BreakBuddy can't tell; **Not in a call** for a false alarm
 - **Pause / Resume reminders**
-- **Working at**: switch your setup
+- **Switch to …** (or **Working at**, unless you work in exactly two places): change where you're working
 - **Settings…**
 - **Show a test reminder**
 - **Check for updates** (and **Update available** when there is one)
@@ -97,11 +106,12 @@ Code layout:
 
 - `src/scheduler.js`: all reminder timing logic, pure and unit-tested
 - `src/settings.js`: settings defaults, validation and storage (`settings.json` in the app's user-data folder)
+- `src/pace.js`: the *How often* choices (Gentle, Balanced, Frequent) and the times they set, unit-tested
 - `src/history.js`: daily history (`history.json`) and today's saved state (`today.json`), next to `settings.json`
 - `src/presentation.js`: how each reminder is shown (pop-up, notification, full screen; which buttons), unit-tested
 - `src/updates.js`: update-check rules (version order, which release to offer), unit-tested
 - `src/main.js`: Electron main process (tray, pop-ups, notifications, idle detection, the update request)
-- `src/renderer/`: the settings page and the pop-up
+- `src/renderer/`: the settings page, the first-run welcome, the pop-up and the full-screen break
 
 ## Releasing
 
