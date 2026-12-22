@@ -44,6 +44,22 @@
       </section>
 
       <section class="card">
+        <div class="head"><h2>How often</h2></div>
+        <p class="hint">Sets the times of movement breaks, eye breaks, long breaks and water together, in every setup.
+          You can still change any of them yourself.</p>
+        <div class="choices" role="radiogroup" aria-label="How often">
+          <label class="choice"><input type="radio" name="pace" value="gentle" />
+            <span><b>Gentle</b><small data-pace="gentle"></small></span></label>
+          <label class="choice"><input type="radio" name="pace" value="balanced" />
+            <span><b>Balanced</b><small data-pace="balanced"></small></span></label>
+          <label class="choice"><input type="radio" name="pace" value="frequent" />
+            <span><b>Frequent</b><small data-pace="frequent"></small></span></label>
+          <label class="choice" id="ownPace" hidden><input type="radio" name="pace" value="custom" />
+            <span><b>Your own times</b><small data-pace="custom"></small></span></label>
+        </div>
+      </section>
+
+      <section class="card">
         <div class="head">
           <h2>Movement cycle</h2>
           <label class="switch"><input type="checkbox" data-path="sitStand.enabled" /><span></span></label>
@@ -146,9 +162,11 @@
           <h2>Eye breaks (20-20-20)</h2>
           <label class="switch"><input type="checkbox" data-path="eyes.enabled" /><span></span></label>
         </div>
-        <p class="hint">Look about 6 m (20 ft) away for 20 seconds. Folded into the stand reminder when they line up.</p>
+        <p class="hint">Look about 6 m (20 ft) away for 20 seconds. Combined: when it's nearly time to stand, move or rest, that reminder
+          includes the eye break, so you get one pop-up instead of two.</p>
         <div class="dep row" data-dep="eyes.enabled">
           <label>Every <span class="num"><input type="number" min="5" max="120" data-path="eyes.everyMin" /> min</span></label>
+          <label class="inline"><input type="checkbox" data-path="eyes.combine" /> Combine with movement breaks</label>
         </div>
       </section>
 
@@ -295,7 +313,8 @@
       <section class="card">
         <div class="head"><h2>What you did with your reminders</h2></div>
         <table class="resp" id="respTable"></table>
-        <p class="hint"><b>Done</b> for water is Drank a glass. <b>Closed by itself</b>: its timer ran out and the pop-up closed. <b>Kept going</b>: you chose Keep sitting or
+        <p class="hint"><b>Done</b> for water is Drank a glass. <b>Closed by itself</b>: its timer ran out and the pop-up closed, or you closed a
+          water reminder with Esc. <b>Kept going</b>: you chose Keep sitting or
           Keep standing. <b>Skipped</b>: the emergency exit of a full-screen break. <b>No answer</b>: replaced by a newer reminder,
           shown only as a notification, or still open when BreakBuddy quit. A snoozed reminder comes back, so it can have two answers.</p>
       </section>

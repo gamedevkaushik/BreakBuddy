@@ -6,6 +6,8 @@ contextBridge.exposeInMainWorld('bb', {
   // settings window
   getSettings: () => ipcRenderer.invoke('settings:get'),
   saveSettings: (s) => ipcRenderer.invoke('settings:save', s),
+  paceOf: (s) => ipcRenderer.invoke('pace:of', s),
+  applyPace: (s, pace) => ipcRenderer.invoke('pace:apply', s, pace),
   testReminder: (kind) => ipcRenderer.invoke('reminder:test', kind),
   openLink: (url) => ipcRenderer.invoke('link:open', url),
   onSettingsChanged: (fn) => ipcRenderer.on('settings:changed', (_e, data) => fn(data)),
@@ -25,7 +27,7 @@ contextBridge.exposeInMainWorld('bb', {
 
   // popup window
   onShow: (fn) => ipcRenderer.on('popup:show', (_e, data) => fn(data)),
-  // how: 'auto' when the pop-up closed by itself at the end of its time
+  // how: 'auto' when the pop-up closed without an answer: its time was up, or Esc on a water reminder
   done: (how) => ipcRenderer.send('popup:done', how === 'auto' ? 'auto' : 'click'),
   snooze: (minutes) => ipcRenderer.send('popup:snooze', minutes),
   keepGoing: () => ipcRenderer.send('popup:keep'),

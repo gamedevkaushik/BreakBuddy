@@ -6,6 +6,8 @@ const DAY_ORDER = [1, 2, 3, 4, 5, 6, 0];
 let settings = null;
 let defaults = null;
 let saveTimer = null;
+let paces = null; // { gentle: { 'sitStand.sitMin': 45, ... }, balanced, frequent }
+let ownTimes = null; // the times you set yourself, to go back to after picking one of those
 
 const $ = (sel) => document.querySelector(sel);
 const $$ = (sel) => [...document.querySelectorAll(sel)];
@@ -63,7 +65,53 @@ function renderIgnoredApps() {
   );
 }
 
+// ------------------------------------------------------------ how often
+
+const PACE_NOTE = { gentle: 'Fewer interruptions. ', balanced: 'The default. ', frequent: 'Shorter, more often. ', custom: '' };
+
+/** "Sit 45 min, stand 15, move 3. Long break every 3 h, water every 75 min.": only what this setup uses and is on. */
+function describeTimes(time) {
+  const { setup } = settings;
+  const parts = [];
+  let cycle = '';
+  if (settings.sitStand.enabled && setup === 'sitStand') {
+    cycle = `Sit ${time('sitStand.sitMin')} min, stand ${time('sitStand.standMin')}, move ${time('sitStand.moveMin')}. `;
+  } else if (settings.sitStand.enabled) {
+    const [brk, work] = setup === 'standOnly' ? ['Rest', 'standing'] : ['Move', 'sitting'];
+    cycle = `${brk} ${time(`cycles.${setup}.breakMin`)} min after every ${time(`cycles.${setup}.workMin`)} min of ${work}. `;
+  }
+  if (settings.eyes.enabled && !(settings.sitStand.enabled && settings.eyes.combine)) parts.push(`eyes every ${duration(time('eyes.everyMin'))}`);
+  if (settings.longBreak.enabled) parts.push(`long break every ${duration(time('longBreak.everyMin'))}`);
+  if (settings.water.enabled) parts.push(`water every ${duration(time('water.everyMin'))}`);
+  const others = parts.join(', ');
+  return cycle + (others && `${others[0].toUpperCase()}${others.slice(1)}.`);
+}
+
+async function renderPace() {
+  const pace = await window.bb.paceOf(settings);
+  for (const r of $$('input[name="pace"]')) r.checked = r.value === pace;
+  $('#ownPace').hidden = pace !== 'custom' && !ownTimes;
+  for (const el of $$('[data-pace]')) {
+    const name = el.dataset.pace;
+    const times = name !== 'custom' ? paces[name] : pace !== 'custom' && ownTimes;
+    el.textContent = PACE_NOTE[name] + describeTimes((p) => (times ? times[p] : getPath(settings, p)));
+  }
+}
+
+async function choosePace(name) {
+  clearTimeout(saveTimer); // saved below, together with whatever was waiting
+  if (name === 'custom') {
+    for (const [p, v] of Object.entries(ownTimes || {})) setPath(settings, p, v);
+  } else {
+    if ((await window.bb.paceOf(settings)) === 'custom') ownTimes = Object.fromEntries(Object.keys(paces[name]).map((p) => [p, getPath(settings, p)]));
+    settings = await window.bb.applyPace(settings, name);
+  }
+  render();
+  queueSave();
+}
+
 function renderHints() {
+  renderPace();
   for (const el of $$('[data-dep]')) el.classList.toggle('off', !getPath(settings, el.dataset.dep));
 
   const wh = settings.workHours;
@@ -538,6 +586,8 @@ function wire() {
     queueSave();
   });
 
+  for (const r of $$('input[name="pace"]')) r.addEventListener('change', () => choosePace(r.value));
+
   for (const b of $$('[data-test]')) b.addEventListener('click', () => window.bb.testReminder(b.dataset.test));
 
   const reset = $('#reset');
@@ -569,6 +619,7 @@ function wire() {
   const data = await window.bb.getSettings();
   settings = data.settings;
   defaults = data.defaults;
+  paces = data.paces;
   $('#devHint').hidden = data.isPackaged;
   const meta = $('#meta');
   meta.textContent = `Version ${data.version} · `;

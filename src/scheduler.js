@@ -18,6 +18,8 @@ const CYCLE_KINDS = ['stand', 'move', 'rest'];
 const BIG_BREAKS = ['long', 'meal'];
 /** The tiny pop-ups in a call at a sit-stand desk: "Time to sit?" and "Sitting or standing?" ("Time to stand?" is 'stand'). */
 const CALL_ASKS = ['sit', 'posture'];
+/** The line an eye break becomes when it joins a stand / move / rest reminder. */
+const EYES_TOO = 'Eyes too: look about 6 m (20 ft) away for 20 seconds.';
 
 function parseHM(s) {
   const [h, m] = s.split(':').map(Number);
@@ -446,7 +448,7 @@ class Scheduler {
       if (this.askedKind() === 'posture') this.enterPhase(this.workPosture(), now);
       else if (st.asked && !BIG_BREAKS.includes(st.asked.kind)) st.asked = null;
     }
-    if (!sameJSON(prev.eyes, settings.eyes)) st.lastEye = now;
+    if (prev.eyes.enabled !== settings.eyes.enabled || prev.eyes.everyMin !== settings.eyes.everyMin) st.lastEye = now;
     if (prev.longBreak.enabled !== settings.longBreak.enabled || prev.longBreak.everyMin !== settings.longBreak.everyMin) {
       st.lastLong = now;
     }
@@ -867,25 +869,17 @@ class Scheduler {
       cycle = this.isSingle() ? this.advanceSingle(now) : this.advanceSitStand(now);
     }
 
-    // 20-20-20, folded into a cycle reminder when they coincide
-    if (cfg.eyes.enabled && (now - st.lastEye) / MIN >= cfg.eyes.everyMin) {
-      if (cycle) {
-        cycle.lines.push('Eyes too: look about 6 m (20 ft) away for 20 seconds.');
-        st.lastEye = now;
-        st.stats.eyes += 1;
-      } else if (!this.cycleReminderWithin(now, 3)) {
-        out.push({
-          kind: 'eyes',
-          title: '20-20-20 eye break',
-          lines: ['Look at something about 6 m (20 ft) away for 20 seconds.', this.nextTip()],
-          sticky: false,
-          countdownSec: 20,
-        });
-        st.lastEye = now;
-        st.stats.eyes += 1;
-      }
-    } else if (cycle && cycle.kind === 'stand') {
-      cycle.lines.push('Shift your weight now and then, and don\'t lock your knees.');
+    // 20-20-20 on its own, unless it's part of a cycle reminder: this one (foldEyes) or one that comes soon
+    if (!cycle && this.eyesDue(now) && !this.eyesJoinCycle(now)) {
+      out.push({
+        kind: 'eyes',
+        title: '20-20-20 eye break',
+        lines: ['Look at something about 6 m (20 ft) away for 20 seconds.', this.nextTip()],
+        sticky: false,
+        countdownSec: 20,
+      });
+      st.lastEye = now;
+      st.stats.eyes += 1;
     }
     if (cycle) out.push(cycle);
 
@@ -1042,14 +1036,17 @@ class Scheduler {
     if (st.phase === 'sit') {
       const from = this.cycleFrom('stand');
       this.startCycle('stand', from, now);
-      const lines = [`Raise the desk and stand for ${ss.standMin} minutes.`];
+      const lines = [
+        `Raise the desk and stand for ${ss.standMin} minutes.`,
+        this.foldEyes(now) || "Shift your weight now and then, and don't lock your knees.",
+      ];
       if (spent >= ss.sitMin + 2) lines.unshift(`You've been sitting for ${fmtMin(spent)}.`);
       return { kind: 'stand', title: 'Time to stand', lines, sticky: true, keepGoing: this.keepGoingOffer(from, now) };
     } else if (st.phase === 'stand') {
       const from = this.cycleFrom('move');
       this.startCycle('move', from, now);
+      const lines = [this.nextStretch(), this.foldEyes(now), 'Then lower the desk and sit.'].filter(Boolean);
       st.lastEye = now; // moving around rests the eyes too
-      const lines = [this.nextStretch(), 'Then lower the desk and sit.'];
       if (spent >= ss.standMin + 2) lines.unshift(`You've been standing for ${fmtMin(spent)}.`);
       return {
         kind: 'move',
@@ -1062,6 +1059,7 @@ class Scheduler {
     } else {
       // move -> sit. autoFrom stays 'stand', so "I kept standing" still works after the move.
       this.enterPhase('sit', now);
+      st.lastEye = now; // as with Done (finishBreak)
       return null;
     }
   }
@@ -1075,18 +1073,21 @@ class Scheduler {
     if (st.phase !== work) {
       // Break over. autoFrom stays, so "I didn't move" still works afterwards.
       this.enterPhase(work, now);
+      st.lastEye = now; // as with Done (finishBreak)
       return null;
     }
     const spent = (now - st.phaseStart) / MIN;
     const brk = this.breakPhase();
     const from = this.cycleFrom(brk);
     this.startCycle(brk, from, now);
+    const eyes = this.foldEyes(now);
     st.lastEye = now; // moving around rests the eyes too
     const text = breakCopy(setup, c.breakMin);
     const lines = [];
     if (spent >= c.workMin + 2) lines.push(`You've been ${work === 'sit' ? 'sitting' : 'standing'} for ${fmtMin(spent)}.`);
     if (text.before) lines.push(text.before);
     lines.push(this.nextStretch());
+    if (eyes) lines.push(eyes);
     if (text.after) lines.push(text.after);
     return {
       kind: brk,
@@ -1096,6 +1097,31 @@ class Scheduler {
       countdownSec: c.breakMin * 60,
       keepGoing: this.keepGoingOffer(from, now),
     };
+  }
+
+  eyesDue(now) {
+    const { eyes } = this.settings;
+    return eyes.enabled && (now - this.state.lastEye) / MIN >= eyes.everyMin;
+  }
+
+  /** The eye break that is due becomes a line of the cycle reminder coming up now. null when none is due. */
+  foldEyes(now) {
+    if (!this.eyesDue(now)) return null;
+    this.state.lastEye = now;
+    this.state.stats.eyes += 1;
+    return EYES_TOO;
+  }
+
+  /**
+   * Does the next eye break wait for the next cycle reminder, instead of a pop-up of its own shortly before it?
+   * With eyes.combine it waits up to half its interval (every 20 min: 10 min), counted from when it's due, so one that
+   * is already late, or a posture you keep for longer, doesn't put it off. Without, only when the two all but coincide.
+   */
+  eyesJoinCycle(now) {
+    if (this.cycleReminderWithin(now, 3)) return true;
+    const { eyes, sitStand } = this.settings;
+    if (!eyes.combine || !sitStand.enabled || this.isBreakPhase()) return false;
+    return (this.state.phaseDue - this.state.lastEye) / MIN <= eyes.everyMin * 1.5;
   }
 
   cycleReminderWithin(now, minutes) {
@@ -1217,6 +1243,7 @@ class Scheduler {
     }
     if (!this.isBreakPhase()) st.stats.move += 1; // a break in progress was already counted
     this.enterPhase(this.workPosture(), now);
+    st.lastEye = now; // moving around rests the eyes too
     st.autoFrom = null;
     return true;
   }
@@ -1314,7 +1341,12 @@ class Scheduler {
       const due = snoozedCycle ? Math.max(snoozedCycle.due, st.phaseDue) : st.phaseDue;
       lines.push(`${next} in ${fmtMin((due - now) / MIN)}`);
     }
-    if (cfg.eyes.enabled) lines.push(`Eye break in ${fmtMin(cfg.eyes.everyMin - (now - st.lastEye) / MIN)}`);
+    if (cfg.eyes.enabled) {
+      // One that joins the next cycle reminder comes when that does.
+      const own = st.lastEye.getTime() + cfg.eyes.everyMin * MIN;
+      const due = this.eyesJoinCycle(now) ? Math.max(own, st.phaseDue, snoozedCycle ? snoozedCycle.due : 0) : own;
+      lines.push(`Eye break in ${fmtMin((due - now) / MIN)}`);
+    }
     if (cfg.longBreak.enabled) lines.push(`Long break in ${fmtMin(cfg.longBreak.everyMin - (now - st.lastLong) / MIN)}`);
     if (cfg.water.enabled) lines.push(this.waterStatus(now));
     return lines;
@@ -1327,4 +1359,4 @@ class Scheduler {
   }
 }
 
-module.exports = { Scheduler, CALL_MAX_MIN, BREAK_MAX_MIN, isWorkingTime, shiftDayKey, fmtMin, parseHM, breakCopy };
+module.exports = { Scheduler, CALL_MAX_MIN, BREAK_MAX_MIN, EYES_TOO, isWorkingTime, shiftDayKey, fmtMin, parseHM, breakCopy };

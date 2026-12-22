@@ -2,7 +2,7 @@
 
 const test = require('node:test');
 const assert = require('node:assert/strict');
-const { Scheduler, isWorkingTime, shiftDayKey } = require('../src/scheduler');
+const { Scheduler, EYES_TOO, isWorkingTime, shiftDayKey } = require('../src/scheduler');
 const { normalize } = require('../src/settings');
 
 // Wed 2026-12-02 15:00 local
@@ -275,8 +275,10 @@ test('keep going from the tray adds to the current posture', () => {
   assert.equal(s.keepGoing(10, at(22)), 10);
   assert.equal(s.keepGoing(10, at(23)), 10); // max standing 45: up to 65
   assert.deepEqual(s.status(at(23)).slice(0, 1), ['Move in 25m']);
-  // the eye break keeps its own schedule while you keep standing
-  assert.deepEqual(run(s, 23.5, 49).map((e) => `${e.m}:${e.kind}`), ['40:eyes', '48:move']);
+  // the eye break due at 40 is part of the move reminder at 48
+  const ev = run(s, 23.5, 49);
+  assert.deepEqual(ev.map((e) => `${e.m}:${e.kind}`), ['48:move']);
+  assert.ok(ev[0].lines.includes(EYES_TOO));
 });
 
 test('correcting the posture drops a snoozed stand reminder', () => {

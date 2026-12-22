@@ -16,7 +16,8 @@ const DEFAULTS = Object.freeze({
     standOnly: { workMin: 30, breakMin: 5, continueMin: 10, maxMin: 60 },
     home: { workMin: 25, breakMin: 3, continueMin: 10, maxMin: 45 },
   },
-  eyes: { enabled: true, everyMin: 20 },
+  // combine: an eye break waits for a stand / move / rest reminder that comes soon and is part of it.
+  eyes: { enabled: true, everyMin: 20, combine: true },
   longBreak: { enabled: true, everyMin: 150, durationMin: 10 },
   meals: [{ time: '13:00', label: 'Lunch' }],
   // Water: a reminder every everyMin until the day's goal (glasses) is reached.
@@ -135,6 +136,7 @@ function normalize(input) {
     eyes: {
       enabled: bool(g('eyes').enabled, d.eyes.enabled),
       everyMin: num(g('eyes').everyMin, d.eyes.everyMin, 5, 120),
+      combine: bool(g('eyes').combine, d.eyes.combine),
     },
     longBreak: {
       enabled: bool(g('longBreak').enabled, d.longBreak.enabled),

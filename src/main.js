@@ -17,9 +17,10 @@ const {
   shell,
 } = require('electron');
 
-const { Scheduler, fmtMin, breakCopy } = require('./scheduler');
+const { Scheduler, EYES_TOO, fmtMin, breakCopy } = require('./scheduler');
 const { movesFor, tipsFor } = require('./content');
-const { SettingsStore, DEFAULTS } = require('./settings');
+const { SettingsStore, DEFAULTS, normalize } = require('./settings');
+const { PACES, paceOf, applyPace } = require('./pace');
 const { HistoryStore, TodayStore, addDay, report } = require('./history');
 const { applyStartAtLogin } = require('./autostart');
 const { enqueue, slot } = require('./popupQueue');
@@ -551,7 +552,7 @@ function ensurePopup() {
       present(currentReminder); // closing it doesn't say whether you sit or stand
       return;
     }
-    recordResponse(currentReminder, currentReminder.mini ? 'auto' : 'done'); // nor that you drank a glass
+    recordResponse(currentReminder, currentReminder.kind === 'water' ? 'auto' : 'done'); // nor that you drank a glass
     afterAnswer();
   });
   return popupWin;
@@ -884,13 +885,13 @@ function sampleReminder(kind) {
     cycleBreak = {
       kind: c.setup === 'standOnly' ? 'rest' : 'move',
       title: text.title,
-      lines: [text.before, move, text.after].filter(Boolean),
+      lines: [text.before, move, c.eyes.enabled && c.eyes.combine && EYES_TOO, text.after].filter(Boolean),
       sticky: false,
       countdownSec: breakMin * 60,
     };
   }
   const samples = {
-    stand: { kind, title: 'Time to stand', lines: [`Raise the desk and stand for ${c.sitStand.standMin} minutes.`, 'Eyes too: look about 6 m (20 ft) away for 20 seconds.'], sticky: true },
+    stand: { kind, title: 'Time to stand', lines: [`Raise the desk and stand for ${c.sitStand.standMin} minutes.`, EYES_TOO], sticky: true },
     move: cycleBreak,
     eyes: { kind, title: '20-20-20 eye break', lines: ['Look at something about 6 m (20 ft) away for 20 seconds.', tip], sticky: false, countdownSec: 20 },
     long: { kind, title: `Long break: ${c.longBreak.durationMin} minutes`, lines: ['Leave the desk: walk (outside if you can), drink water, look far away.'], sticky: true, countdownSec: c.longBreak.durationMin * 60 },
@@ -918,6 +919,7 @@ ipcMain.handle('settings:get', () => ({
   updates: updateState(),
   firstRun,
   defaults: DEFAULTS,
+  paces: PACES,
   platform: process.platform,
   version: app.getVersion(),
   isPackaged: app.isPackaged,
@@ -934,6 +936,10 @@ ipcMain.handle('settings:save', (_e, next) => {
   tick();
   return saved;
 });
+
+// "How often": which choice these settings (possibly not saved yet) match, and the settings with another one.
+ipcMain.handle('pace:of', (_e, settings) => paceOf(normalize(settings)));
+ipcMain.handle('pace:apply', (_e, settings, pace) => applyPace(normalize(settings), String(pace)));
 
 ipcMain.handle('reminder:test', (_e, kind) => {
   showReminder(sampleReminder(String(kind)));
@@ -1035,6 +1041,7 @@ function selfTestSetup(t, step, shots) {
   });
   // Bring the cycle reminder forward instead of waiting for it (timing is covered by the unit tests).
   scheduler.state.phaseDue = new Date(Date.now() - 1000);
+  scheduler.state.lastEye = new Date(Date.now() - 60 * 60000); // an eye break is due too: it's part of this reminder
   const now = new Date();
   showReminder(scheduler.isSingle() ? scheduler.advanceSingle(now) : scheduler.advanceSitStand(now));
   return wait(800)
@@ -1046,8 +1053,11 @@ function selfTestSetup(t, step, shots) {
         if (!popupWin.isVisible()) throw new Error('pop-up hidden');
       });
       return popupWin.webContents
-        .executeJavaScript(`getComputedStyle(document.getElementById('timer')).display`)
-        .then((display) => {
+        .executeJavaScript(`[getComputedStyle(document.getElementById('timer')).display, document.getElementById('lines').textContent]`)
+        .then(([display, lines]) => {
+          step(`${name}: the eye break is part of it`, () => {
+            if (!lines.includes(EYES_TOO)) throw new Error(lines);
+          });
           step(`${name}: timer bar only with a timer`, () => {
             const want = currentReminder.countdownSec > 0 ? 'flex' : 'none';
             if (display !== want) throw new Error(`timer bar display ${display}, expected ${want}`);
@@ -1084,6 +1094,38 @@ function selfTestTab(tab, step, shots) {
       });
       return wait(300).then(() => capture(settingsWin, `settings-${tab}`, shots));
     });
+}
+
+/** "How often" in Settings: your own times (sitting 25 min, set earlier), Gentle, and back again. */
+async function selfTestPace(step, shots) {
+  const read = () =>
+    settingsWin.webContents.executeJavaScript(
+      `(() => { const on = document.querySelector('input[name="pace"]:checked');
+        return { on: on && on.value, own: !document.getElementById('ownPace').hidden, text: document.querySelector('[data-pace="gentle"]').textContent,
+          sit: document.querySelector('[data-path="sitStand.sitMin"]').value }; })()`,
+    );
+  const choose = (name) => settingsWin.webContents.executeJavaScript(`document.querySelector('input[name="pace"][value="${name}"]').click(); true`);
+  openSettings('setup');
+  await wait(500);
+  const own = await read();
+  await capture(settingsWin, 'settings-pace-own', shots);
+  await choose('gentle');
+  await waitUntil(() => store.data.sitStand.sitMin === 45);
+  await wait(300);
+  const gentle = await read();
+  await capture(settingsWin, 'settings-pace-gentle', shots);
+  step('pace: Gentle sets the times', () => {
+    if (own.on !== 'custom' || !own.own || own.sit !== '25') throw new Error(JSON.stringify(own));
+    if (gentle.on !== 'gentle' || gentle.sit !== '45' || !/Sit 45 min, stand 15, move 3\. Long break every 3 h, water every 1 h 15 min\.$/.test(gentle.text)) throw new Error(JSON.stringify(gentle));
+    if (paceOf(store.data) !== 'gentle' || scheduler.settings.water.everyMin !== PACES.gentle['water.everyMin']) throw new Error('not saved');
+  });
+  await choose('custom');
+  await waitUntil(() => store.data.sitStand.sitMin === 25);
+  await wait(300);
+  const back = await read();
+  step('pace: Your own times brings them back', () => {
+    if (back.on !== 'custom' || back.sit !== '25' || store.data.water.everyMin !== DEFAULTS.water.everyMin) throw new Error(JSON.stringify(back));
+  });
 }
 
 /** A newer release shows in the tray and Settings. Uses a made-up release list: the self-test never goes online. */
@@ -1238,6 +1280,24 @@ async function selfTestWater(step, shots) {
     if (scheduler.state.stats.glasses !== glasses + 1) throw new Error(`glasses ${glasses} -> ${scheduler.state.stats.glasses}`);
     if (currentReminder && currentReminder.kind === 'water') throw new Error('water pop-up still showing');
   });
+  // Esc, or closing the window with the keyboard: put away, but nobody said they drank.
+  for (const [how, dismiss] of [
+    ['Esc', () => popupWin.webContents.executeJavaScript(`document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); true`)],
+    ['closing the window', () => popupWin.destroy()],
+  ]) {
+    showReminder(scheduler.waterCard());
+    await wait(800);
+    const shown = popupWin.isVisible() && currentReminder && currentReminder.kind === 'water';
+    const { auto } = scheduler.state.stats.responses.water;
+    await dismiss();
+    await wait(300);
+    step(`water: ${how} is not a glass`, () => {
+      if (!shown) throw new Error('the pop-up did not show');
+      if (scheduler.state.stats.glasses !== glasses + 1) throw new Error(`glasses ${glasses + 1} -> ${scheduler.state.stats.glasses}`);
+      if (scheduler.state.stats.responses.water.auto !== auto + 1) throw new Error('not recorded as closed without an answer');
+      if (currentReminder) throw new Error('water pop-up still showing');
+    });
+  }
   const item = buildMenu().items.find((i) => i.label === 'I drank a glass of water');
   step('water: tray item counts one', () => {
     if (!item) throw new Error(`no tray item in ${JSON.stringify(menuLabels())}`);
@@ -1780,6 +1840,7 @@ function runSelfTest() {
       .then(() => capture(settingsWin, 'settings-top-home', shots))
       .then(() => SELFTEST_SETUPS.reduce((p, t) => p.then(() => selfTestSetup(t, step, shots)), Promise.resolve()))
       .then(() => SELFTEST_TABS.reduce((p, tab) => p.then(() => selfTestTab(tab, step, shots)), Promise.resolve()))
+      .then(() => selfTestPace(step, shots))
       .then(() => selfTestUpdate(step, shots))
       .then(() => selfTestFullScreen(step, shots))
       .then(() => selfTestWater(step, shots))

@@ -10,11 +10,14 @@ Runs quietly in the system tray (menu bar on macOS) on **Windows, macOS and Linu
   - **Home (sofa, bed or any chair)**: get up and move every 25 minutes, with movements and tips that counter slumping
 - **29 short movements**: neck, shoulders, back, chest, hips, legs, feet, wrists, eyes and walking, each matched to the setups it suits
 - **Keep going or correct it**: comfortable? *Keep sitting* / *Keep standing* adds 10 minutes (up to a limit you set). Didn't switch when reminded? Pick *Sitting* or *Standing* in the tray menu and the next reminder is based on when you really changed position
-- **20-20-20 eye breaks**: every 20 minutes look about 6 m (20 ft) away for 20 seconds
+- **Gentle, Balanced or Frequent**: one choice (Settings → Setup → *How often*) sets how often every reminder comes, so you don't have to
+  tune each time. Change any time yourself and it becomes *Your own times*
+- **20-20-20 eye breaks**: every 20 minutes look about 6 m (20 ft) away for 20 seconds. When it's nearly time to stand, move
+  or rest, the eye break is part of that reminder instead of a second pop-up (Settings → Breaks → *Combine with movement breaks*)
 - **Long breaks**: a 10-minute break away from the desk every 2.5 hours
 - **Meal breaks** at the times you choose
 - **Water reminders**: every hour until you reach your daily goal (8 glasses by default). Click *Drank a glass* on the
-  reminder, or *I drank a glass of water* in the tray menu, to count one
+  reminder, or *I drank a glass of water* in the tray menu, to count one. Esc puts the reminder away without counting
 - **Calls and meetings**: while an app is using your microphone or camera (Zoom, Teams, Slack, Discord, a meeting in
   the browser, ...), reminders wait, and one catch-up reminder comes when the call ends. BreakBuddy only asks the system
   whether the microphone or camera is in use; it never hears or sees anything. Settings → Reminders shows what it sees
@@ -49,7 +52,7 @@ Runs quietly in the system tray (menu bar on macOS) on **Windows, macOS and Linu
   check, which asks GitHub for the list of releases, sends nothing about you, and can be turned off (Settings → General)
 
 All of it is configurable in the **Settings** window (tray icon → Settings…), in six tabs:
-**Setup** (your desk and movement cycle), **Schedule** (working hours, stepping away, end of day),
+**Setup** (your desk, how often, and the movement cycle), **Schedule** (working hours, stepping away, end of day),
 **Breaks** (eyes, long breaks, meals, water), **Reminders** (pop-up, notification or full screen, chime, calls and meetings), **History** (week and
 month reports) and **General** (start at sign-in, updates, how long to keep history).
 
@@ -97,6 +100,7 @@ Code layout:
 
 - `src/scheduler.js`: all reminder timing logic, pure and unit-tested
 - `src/settings.js`: settings defaults, validation and storage (`settings.json` in the app's user-data folder)
+- `src/pace.js`: the *How often* choices (Gentle, Balanced, Frequent) and the times they set, unit-tested
 - `src/history.js`: daily history (`history.json`) and today's saved state (`today.json`), next to `settings.json`
 - `src/presentation.js`: how each reminder is shown (pop-up, notification, full screen; which buttons), unit-tested
 - `src/updates.js`: update-check rules (version order, which release to offer), unit-tested

@@ -5,6 +5,7 @@ let countdown = null;
 let autoClose = null;
 let snoozeMin = 5;
 let mini = false;
+let kind = '';
 
 function fmt(sec) {
   const s = Math.max(0, Math.ceil(sec));
@@ -55,6 +56,7 @@ function fit() {
 function show({ reminder, sound, elapsedSec = 0 }) {
   clearTimers();
   mini = Boolean(reminder.mini);
+  kind = reminder.kind;
   $('card').dataset.kind = reminder.kind || 'stand';
   $('card').classList.toggle('mini', mini);
   for (const id of ['lines', 'buttons']) $(id).hidden = mini;
@@ -156,6 +158,6 @@ $('snooze').addEventListener('click', () => {
 document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !mini) {
     clearTimers();
-    window.bb.done();
+    window.bb.done(kind === 'water' ? 'auto' : 'click'); // Esc doesn't say you drank a glass
   }
 });

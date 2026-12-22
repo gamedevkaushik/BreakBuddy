@@ -15,7 +15,7 @@ npm run dist:mac          # build .dmg on a Mac; dist:win / dist:linux on those 
 ```
 
 Headless smoke test (used in CI on Linux): `BREAKBUDDY_SELFTEST=/tmp/bbtest xvfb-run -a npx electron --no-sandbox --disable-gpu .`
-It opens the tray, a pop-up and the settings window, edits a setting and switches the setup through the UI, then for each
+It opens the tray, a pop-up and the settings window, edits a setting, switches the setup and picks a pace ("How often") through the UI, then for each
 setup switches from the tray, shows its cycle reminder in the real pop-up and undoes it from the tray, clicks every
 Settings tab, sets a water goal and counts glasses from the water pop-up and the tray, fakes a call (reminders wait, the
 pop-up is put away, the tiny sit or stand and water pop-ups are answered, an update notice waits, the catch-up comes after; a call during a break asks which it is) and asks the real microphone/camera check once, answers a 15-minute break
@@ -31,8 +31,8 @@ on Linux `capturePage()` of a hidden window never settles.
 - `src/scheduler.js`: **all timing logic**, pure (no Electron, no timers). `tick(now, idleSeconds)` returns the reminders to show.
   Movement cycle depends on `settings.setup`: `sitStand` sit -> stand -> move (`advanceSitStand`); the single-posture
   setups `sitOnly` (sit -> move), `standOnly` (stand -> rest) and `home` (sit -> move) use `cycles.<setup>` (`advanceSingle`).
-  `sitStand.enabled` switches the cycle on/off for every setup; `sitStand.graceMin` is shared. Sit-stand cycle, 20-20-20 eye breaks (merged into the stand reminder when they coincide, deferred if a cycle
-  reminder is <= 3 min away), long breaks, meals (once per working session, 30-min window), water (`waterReminder`:
+  `sitStand.enabled` switches the cycle on/off for every setup; `sitStand.graceMin` is shared. Sit-stand cycle, 20-20-20 eye breaks (`eyes.combine`, default on: one that is due waits for a cycle reminder that comes within
+  half its interval of when it was due and becomes its `EYES_TOO` line, `eyesJoinCycle()` / `foldEyes()`; off: only within 3 min. Tested in `test/eyes.test.js`), long breaks, meals (once per working session, 30-min window), water (`waterReminder`:
   every `water.everyMin` until `water.goal` glasses; it waits rather than pile onto another reminder: not with one, within
   3 min after one, during a movement break or 3 min before a cycle reminder; Done = "Drank a glass" = `drankWater()`,
   also in the tray; never full screen), end-of-day nudge, working
@@ -57,6 +57,10 @@ on Linux `capturePage()` of a hidden window never settles.
   posture counts from its real start (next reminder no sooner than `graceMin`), otherwise the switch starts now. Test anything here in `test/scheduler.test.js` with simulated time.
 - `src/settings.js`: defaults, `normalize()` (merges, clamps, rejects junk; always run user input through it), and
   `SettingsStore` (atomic write to `settings.json` in Electron's userData folder).
+- `src/pace.js`: "How often" in Settings, pure: `PACES` (gentle / balanced / frequent: the times of every setup's cycle, eyes, long
+  breaks and water; balanced = `DEFAULTS`), `paceOf(settings)` (which one the times match, else `custom`) and `applyPace()` (all setups,
+  except another setup's own times). Never stored: the numbers are the settings. A new time that sets how often something comes belongs in
+  every pace. IPC `pace:of` / `pace:apply`. Tested in `test/pace.test.js`, with a simulated day per setup.
 - `src/history.js`: daily history, pure: one record per working day (`normalizeDay`, `addDay` merges a date, `prune` by
   `history.keepDays`), `HistoryStore` (`history.json`) and `TodayStore` (`today.json`). The scheduler keeps today's
   totals in `state.stats` (`sitMin`/`standMin`, `glasses`, counts of reminders shown, `responses[kind][done|snoozed|kept|skipped|auto]`),
@@ -141,7 +145,7 @@ on Linux `capturePage()` of a hidden window never settles.
 
 Pre-1.0: versions stay 0.x (GitHub pre-releases) until the owner decides it's ready for a public 1.0.
 
-Done: everything above; 212 unit tests passing; smoke test passing on Linux.
+Done: everything above; 236 unit tests passing; smoke test passing on Linux.
 **macOS:** runs from source and packaged (Apple silicon, Dec 2026; the self-test passes in both). Not yet checked on a Mac:
 opening a downloaded copy past Gatekeeper, the notifications permission, start at sign-in.
 Mac builds are signed ad hoc (`mac.identity: "-"`), not with an Apple certificate. Don't remove it without a real one:
