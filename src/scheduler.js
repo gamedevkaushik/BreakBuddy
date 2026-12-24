@@ -15,7 +15,12 @@ const CALL_MAX_MIN = 180;
 const BREAK_MAX_MIN = 180;
 /** Reminders that ask you to change what you're doing. On screen, the change happens when you answer, not before. */
 const CYCLE_KINDS = ['stand', 'move', 'rest'];
-const BIG_BREAKS = ['long', 'meal'];
+/** 'own': "Take a break now" from the tray. It isn't a reminder: it lasts until "Back to work". */
+const BIG_BREAKS = ['long', 'meal', 'own'];
+/** A break of your own this long at a meal time was the meal. */
+const OWN_MEAL_MIN = 20;
+/** The day's count a break belongs to. */
+const statKey = (kind) => ({ rest: 'move', own: 'away' })[kind] || kind;
 /** The tiny pop-ups in a call at a sit-stand desk: "Time to sit?" and "Sitting or standing?" ("Time to stand?" is 'stand'). */
 const CALL_ASKS = ['sit', 'posture'];
 /** Short names of the places to work, for the tray and the question at the start of the day. */
@@ -108,6 +113,7 @@ class Scheduler {
       pausedForSession: false,
       offHours: false,
       awaySince: null,
+      seenAt: null, // the end of the last call: at the desk until then, however long the keyboard was quiet
       snoozed: [],
       // "Where are you working today?": 'now' (asked as soon as they're at the computer), 'back' (a day that began at midnight,
       // perhaps in the middle of work: once they come back from time away) or null.
@@ -149,9 +155,16 @@ class Scheduler {
     };
   }
 
-  /** What the user did with a reminder on screen: done | snoozed | kept | skipped | auto. "Try one" samples don't count. */
-  recordResponse(reminder, outcome, now = new Date()) {
+  /**
+   * What the user did with a reminder on screen: done | snoozed | kept | skipped | auto. "Try one" samples don't count.
+   * posture: "Back, sitting" / "Back, standing" on a break at a sit-stand desk says which it is now.
+   */
+  recordResponse(reminder, outcome, now = new Date(), posture = null) {
     if (!reminder || reminder.test || !OUTCOMES.includes(outcome)) return false;
+    if (reminder.kind === 'own') {
+      this.answer('own', outcome, now, posture);
+      return true; // not a reminder: only its time and the number of breaks are counted
+    }
     if (reminder.kind === 'place') {
       if (this.askedKind() === 'place') this.state.asked = null; // no answer: the last place counts
       return false; // about the app, not a break: not in the history
@@ -160,19 +173,24 @@ class Scheduler {
     if (!r) return false;
     r[outcome] += 1;
     if (reminder.kind === 'water' && outcome === 'done') this.drankWater(now);
-    this.answer(reminder.kind, outcome, now);
+    this.answer(reminder.kind, outcome, now, posture);
     return true;
   }
 
   /** The reminder waiting for an answer got one: this is when the next posture starts. */
-  answer(kind, outcome, now) {
+  answer(kind, outcome, now, posture) {
     const a = this.state.asked;
     if (!a || a.kind !== kind) return;
     if (outcome === 'snoozed') this.takeBack(now);
     else if (outcome === 'kept') return; // continueFrom() follows
-    else if (kind === 'stand') this.stoodUp(now);
     else if (CALL_ASKS.includes(kind)) return; // setPosture() is the answer
-    else this.finishBreak(now);
+    else if (kind !== 'stand') this.finishBreak(now, posture);
+    else if (outcome === 'done') this.stoodUp(now);
+    else {
+      // Closed or skipped: that doesn't say you stood up. Still sitting, and asked again later.
+      this.state.asked = null;
+      this.state.phaseDue = new Date(now.getTime() + this.continueMin() * MIN);
+    }
   }
 
   /** Wait for an answer to this reminder. The state stays as it is until then. */
@@ -209,7 +227,7 @@ class Scheduler {
     }
     a.shownAt = now;
     st.asked = a;
-    st.stats[a.kind === 'rest' ? 'move' : a.kind] += 1;
+    st.stats[statKey(a.kind)] += 1;
   }
 
   /** Time since the last tick goes to the break on screen. Time asleep counts too: you were on the break. */
@@ -228,31 +246,81 @@ class Scheduler {
     if (now > st.lastTick) st.lastTick = now;
   }
 
-  /** Done on a break: back to work from now. */
-  finishBreak(now) {
+  /**
+   * "Take a break now": the reminder to put on screen, or null when a break is on already. The break starts when it's
+   * shown, and lasts until it's answered, like any other.
+   */
+  startBreak(now = new Date()) {
+    if (this.onBreak()) return null;
+    this.unask(now);
+    this.ask('own');
+    return {
+      kind: 'own',
+      title: "You're on a break",
+      lines: ['Step away from the screen: walk, stretch, drink some water.'],
+      sticky: true,
+      doneLabel: 'Back to work',
+      ...this.backChoice('own'),
+    };
+  }
+
+  /** A break at a sit-stand desk ends with "Back, sitting" or "Back, standing": only you know. The first is highlighted. */
+  backChoice(kind, first = this.keptPosture()) {
+    return !this.isSingle() && this.settings.sitStand.enabled && this.asksOnScreen(kind) ? { back: first } : {};
+  }
+
+  /**
+   * The posture that goes on until the user says otherwise. At a sit-stand desk the desk stays where it was, also after a
+   * break, time away or a pause: never assume they sat down.
+   */
+  keptPosture() {
+    const { phase } = this.state;
+    if (this.isSingle()) return this.workPosture();
+    if (this.isBreakPhase(phase)) return this.asksOnScreen('move') ? 'stand' : 'sit'; // the move comes after standing
+    return phase;
+  }
+
+  /** Back from a break: work goes on from now, in this posture if they said which. */
+  finishBreak(now, posture = null) {
     const st = this.state;
-    const big = BIG_BREAKS.includes(st.asked.kind);
-    if (st.asked.shownAt) this.settleBreak(now);
+    const { kind, shownAt } = st.asked;
+    const big = BIG_BREAKS.includes(kind);
+    if (shownAt) this.settleBreak(now);
+    const { min } = st.asked;
+    if (kind === 'own' && min < 1) {
+      // Clicked by mistake: as if it never happened.
+      this.takeBack(now);
+      if (posture && posture !== st.phase) this.setPosture(posture, now);
+      return;
+    }
+    const kept = this.keptPosture();
+    const next = this.isSingle() ? kept : posture || kept;
+    if (next === 'stand' && kept === 'sit') st.stats.stand += 1;
     st.asked = null;
     st.awaySince = null;
     st.lastOther = now; // don't follow it with a water reminder at once
     if (big) {
       // Whatever was snoozed before a real break is out of date.
-      st.snoozed = st.snoozed.filter((s) => !CYCLE_KINDS.includes(s.reminder.kind) && !BIG_BREAKS.includes(s.reminder.kind));
-      this.reset(now, true);
+      const long = kind !== 'own' || min >= this.settings.idle.longBreakMin; // a short one of your own is no long break
+      st.snoozed = st.snoozed.filter((s) => !CYCLE_KINDS.includes(s.reminder.kind) && !(long && BIG_BREAKS.includes(s.reminder.kind)));
+      if (kind === 'own' && min >= OWN_MEAL_MIN) {
+        for (const time of st.mealsHeld) st.mealsShown.add(time);
+        st.mealsHeld.clear();
+      }
+      this.reset(now, long, next);
     } else {
-      // autoFrom stays, so "I kept standing" / "I didn't move" still works afterwards.
-      this.enterPhase(this.workPosture(), now);
+      // In the single-posture setups autoFrom stays, so "I didn't move" still works afterwards.
+      this.enterPhase(next, now);
+      if (!this.isSingle()) st.autoFrom = null;
       st.lastEye = now; // moving around rests the eyes too
     }
   }
 
-  /** Done on "Time to stand": standing starts now. */
+  /** "Standing" on "Time to stand": it starts now. They said so, so there's nothing to undo: sitting again is a new start. */
   stoodUp(now) {
     const st = this.state;
-    const from = { phase: 'sit', start: st.phaseStart, counted: 'stand' };
     this.enterPhase('stand', now);
-    st.autoFrom = from;
+    st.autoFrom = null;
     st.stats.stand += 1;
   }
 
@@ -262,7 +330,7 @@ class Scheduler {
     const a = st.asked;
     if (a.shownAt) {
       this.settleBreak(now);
-      const key = a.kind === 'rest' ? 'move' : a.kind;
+      const key = statKey(a.kind);
       st.stats[key] = Math.max(0, st.stats[key] - 1);
       st.stats.breakMin = Math.max(0, st.stats.breakMin - a.deskMin);
       Object.assign(st, a.before);
@@ -419,9 +487,10 @@ class Scheduler {
         fresh.enterPhase(fresh.workPosture(), now);
         st.autoFrom = null;
       }
-      // The pop-up is gone, so nobody can answer it. A long or meal break ends here (a movement break ends by
-      // its timer); a reminder that was still waiting is due, so it's asked again.
+      // The pop-up is gone, so nobody can answer it. The break ends here (a movement break in the other setups ends
+      // by its timer); a reminder that was still waiting is due, so it's asked again.
       if (s.asked && s.asked.onBreak === true && BIG_BREAKS.includes(s.asked.kind)) fresh.reset(now, true);
+      else if (s.asked && s.asked.onBreak === true && !fresh.isSingle()) fresh.enterPhase('stand', now); // was standing before it
       else if (s.asked && !s.asked.onBreak && s.asked.mealKey) st.mealsShown.delete(s.asked.mealKey);
       return fresh;
     } catch {
@@ -440,7 +509,7 @@ class Scheduler {
       return [c.setup, ss.enabled, ss.sitMin, ss.standMin, ss.moveMin, single];
     };
     if (!sameJSON(cycleKeys(prev), cycleKeys(settings))) {
-      this.enterPhase(this.workPosture(), now);
+      this.enterPhase(prev.setup === settings.setup ? this.keptPosture() : this.workPosture(), now);
       st.autoFrom = null;
       this.dropSnoozedCycle();
     }
@@ -449,7 +518,7 @@ class Scheduler {
     if (st.call && !this.asksInCall()) {
       // Pop-ups in calls switched off (or another setup) with one open: it goes, and the usual posture counts.
       st.call.askPosture = false;
-      if (this.askedKind() === 'posture') this.enterPhase(this.workPosture(), now);
+      if (this.askedKind() === 'posture') this.enterPhase(this.keptPosture(), now);
       else if (st.asked && !BIG_BREAKS.includes(st.asked.kind)) st.asked = null;
     }
     if (prev.eyes.enabled !== settings.eyes.enabled || prev.eyes.everyMin !== settings.eyes.everyMin) st.lastEye = now;
@@ -512,10 +581,11 @@ class Scheduler {
     st.phaseDue = new Date(start.getTime() + this.phaseLen(phase) * MIN);
   }
 
-  reset(now, includeLong = false) {
+  /** The timers start again. The posture doesn't change unless it's given. */
+  reset(now, includeLong = false, posture = this.keptPosture()) {
     const st = this.state;
     st.asked = null;
-    this.enterPhase(this.workPosture(), now);
+    this.enterPhase(posture, now);
     st.autoFrom = null;
     st.lastEye = now;
     if (includeLong) {
@@ -535,7 +605,7 @@ class Scheduler {
     st.pausedForSession = false;
     st.stats = Scheduler.emptyStats();
     st.lastWater = now;
-    if (resetTimers) this.reset(now, true);
+    if (resetTimers) this.reset(now, true, this.workPosture()); // a new day at the desk starts sitting
     st.placeDue = resetTimers ? 'now' : 'back';
   }
 
@@ -578,7 +648,7 @@ class Scheduler {
   resume(now = new Date()) {
     this.state.pausedUntil = null;
     this.state.pausedForSession = false;
-    this.reset(now, false);
+    if (!this.onBreak()) this.reset(now, false); // a break you're taking goes on
   }
 
   tookBreak(now = new Date()) {
@@ -624,14 +694,15 @@ class Scheduler {
       st.stats.calls += 1;
       st.lastCall = { start: st.call.since, end, min: Math.max(0, (end - st.call.since) / MIN), tooLong };
     }
-    this.leaveCall();
+    this.leaveCall(end);
   }
 
   /** The call is over. An unanswered "Time to stand / sit?" becomes a normal reminder; "Sitting or standing?" still waits. */
-  leaveCall() {
+  leaveCall(end = this.state.lastTick) {
     const st = this.state;
+    st.seenAt = end;
     if (st.asked && st.asked.kind !== 'posture') st.asked = null;
-    else if (st.call.askPosture && !st.asked) this.enterPhase(this.workPosture(), st.lastTick);
+    else if (st.call.askPosture && !st.asked) this.enterPhase(this.keptPosture(), st.lastTick);
     st.call = null;
   }
 
@@ -754,10 +825,10 @@ class Scheduler {
     if (gapMin >= 3 && !(this.onBreak() && sameDay)) {
       if (gapMin >= cfg.idle.resetMin) st.stats.away += 1;
       if (st.asked && sameDay) this.cameBack(now, gapMin);
-      else this.reset(now, gapMin >= cfg.idle.longBreakMin);
+      else this.reset(now, gapMin >= cfg.idle.longBreakMin, sameDay ? this.keptPosture() : this.workPosture()); // asleep overnight: a new day
     }
 
-    if (st.pausedUntil && now >= st.pausedUntil) this.resume(now);
+    if (st.pausedUntil && now >= st.pausedUntil && !this.onBreak()) this.resume(now);
 
     const working = isWorkingTime(cfg, now);
     if (!working) {
@@ -778,7 +849,7 @@ class Scheduler {
     }
     st.shiftKey = key;
 
-    if (this.isPaused()) return { reminders: out, mode: 'paused' };
+    if (this.isPaused() && !this.onBreak()) return { reminders: out, mode: 'paused' }; // a break you take while paused still counts
 
     // In a call or meeting: at the desk (not typing isn't being away), and reminders wait. Only a sit-stand desk
     // gets tiny pop-ups, so it's known whether they sit or stand.
@@ -791,7 +862,8 @@ class Scheduler {
       return { reminders: out, mode: 'call' };
     }
 
-    const idleMin = idleSeconds / 60;
+    // Listening in a call without typing wasn't being away, so that's not where the time away starts.
+    const idleMin = Math.min(idleSeconds / 60, st.seenAt ? Math.max(0, (now - st.seenAt) / MIN) : Infinity);
 
     // A break on screen lasts until it's answered, however long that takes: no other reminders, no new sitting time.
     if (this.onBreak()) {
@@ -803,7 +875,7 @@ class Scheduler {
 
     // Away from the keyboard: that is a break, restart the clocks when they return.
     if (idleMin >= cfg.idle.resetMin) {
-      if (!st.awaySince) st.awaySince = new Date(now.getTime() - idleSeconds * 1000);
+      if (!st.awaySince) st.awaySince = new Date(now.getTime() - idleMin * MIN);
       if (st.asked) this.holdMeals(now);
       return { reminders: out, mode: 'away' };
     }
@@ -866,6 +938,7 @@ class Scheduler {
           title: `${meal.label} break`,
           lines: ['Step away from the desk for 30 minutes or more.', 'Eat away from the screen if you can.'],
           sticky: true,
+          ...this.backChoice('meal'),
         });
         this.startBigBreak('meal', now, { mealKey: key });
         return { reminders: out, mode: 'active' };
@@ -884,6 +957,7 @@ class Scheduler {
         ],
         sticky: true,
         countdownSec: cfg.longBreak.durationMin * 60,
+        ...this.backChoice('long'),
       });
       this.startBigBreak('long', now);
       return { reminders: out, mode: 'active' };
@@ -931,6 +1005,7 @@ class Scheduler {
   upToDate(reminder, now) {
     const st = this.state;
     const from = this.isSingle() ? this.workPosture() : { stand: 'sit', move: 'stand' }[reminder.kind];
+    if (BIG_BREAKS.includes(reminder.kind)) return { ...reminder, ...this.backChoice(reminder.kind) };
     if (!CYCLE_KINDS.includes(reminder.kind) || st.phase !== from) return reminder;
     const spent = `You've been ${st.phase === 'sit' ? 'sitting' : 'standing'} for ${fmtMin(this.postureMinutes(now))}.`;
     return {
@@ -1092,7 +1167,7 @@ class Scheduler {
         this.foldEyes(now) || "Shift your weight now and then, and don't lock your knees.",
       ];
       if (spent >= ss.sitMin + 2) lines.unshift(`You've been sitting for ${fmtMin(spent)}.`);
-      return { kind: 'stand', title: 'Time to stand', lines, sticky: true, keepGoing: this.keepGoingOffer(from, now) };
+      return { kind: 'stand', title: 'Time to stand', lines, sticky: true, doneLabel: 'Standing', keepGoing: this.keepGoingOffer(from, now) };
     } else if (st.phase === 'stand') {
       const from = this.cycleFrom('move');
       this.startCycle('move', from, now);
@@ -1107,10 +1182,11 @@ class Scheduler {
         sticky: this.asksOnScreen('move'), // stays until you're back
         countdownSec: ss.moveMin * 60,
         pic: move.pic,
+        ...this.backChoice('move', 'sit'), // as the last line says
         keepGoing: this.keepGoingOffer(from, now),
       };
     } else {
-      // move -> sit. autoFrom stays 'stand', so "I kept standing" still works after the move.
+      // Only a system notification, which can't be answered: move -> sit by the timer. autoFrom stays 'stand', so it can be undone.
       this.enterPhase('sit', now);
       st.lastEye = now; // as with Done (finishBreak)
       return null;
@@ -1205,11 +1281,12 @@ class Scheduler {
 
   /**
    * The user says they are sitting or standing. If they never followed the last automatic
-   * switch, undo it: the posture counts from when they really started, and the next reminder
-   * comes when it normally would, but at least graceMin from now. Otherwise they switched
-   * just now. Returns true if anything changed.
+   * switch (notifications only: those can't be answered), undo it: the posture counts from when
+   * they really started, and the next reminder comes when it normally would, but at least graceMin
+   * from now. Otherwise, or with undo: false ("Switch to sitting"), they switched just now.
+   * Returns true if anything changed.
    */
-  setPosture(posture, now = new Date()) {
+  setPosture(posture, now = new Date(), { undo = true } = {}) {
     const cfg = this.settings;
     const st = this.state;
     if (!cfg.sitStand.enabled) return false;
@@ -1217,8 +1294,7 @@ class Scheduler {
     if (!allowed.includes(posture)) return false;
     // A reminder is waiting for an answer, and this is one.
     if (this.onBigBreak()) {
-      this.finishBreak(now);
-      if (st.phase !== posture) this.setPosture(posture, now);
+      this.finishBreak(now, posture);
       return true;
     }
     const a = st.asked;
@@ -1239,6 +1315,10 @@ class Scheduler {
       st.autoFrom = null;
       return true;
     }
+    if (a && a.shownAt && !this.isSingle()) {
+      this.finishBreak(now, posture); // back from the movement break
+      return true;
+    }
     if (a && CYCLE_KINDS.includes(a.kind)) {
       if ((a.before || st).phase === posture) {
         // Still sitting / standing: it didn't happen.
@@ -1252,13 +1332,8 @@ class Scheduler {
         this.stoodUp(now);
         return true;
       }
-      if (a.shownAt) {
-        this.finishBreak(now); // moved, then sat down
-        st.autoFrom = null;
-        return true;
-      }
     }
-    if (st.autoFrom && st.autoFrom.phase === posture) {
+    if (undo && st.autoFrom && st.autoFrom.phase === posture) {
       // Undo the switch that didn't happen, and its count.
       const from = st.autoFrom;
       this.dropSnoozedCycle();
@@ -1367,7 +1442,7 @@ class Scheduler {
     const cfg = this.settings;
     const st = this.state;
     // Our own pause state, not `mode`: right after Resume the caller's mode is still 'paused' until the next tick.
-    if (this.isPaused()) {
+    if (this.isPaused() && !this.onBreak()) {
       if (st.pausedForSession || !st.pausedUntil) return ['Paused until the end of this session'];
       const t = st.pausedUntil;
       return [`Paused until ${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`];
@@ -1386,9 +1461,12 @@ class Scheduler {
       return lines;
     }
     if (this.askedKind() === 'posture') return ['Are you sitting or standing? See the small pop-up'];
-    if (this.onBreak()) return [`On a break for ${fmtMin(Math.floor((now - st.asked.shownAt) / MIN))}: click Done when you're back`];
+    if (this.onBreak()) {
+      const button = this.askedKind() === 'own' ? 'Back to work' : 'back' in this.backChoice(this.askedKind()) ? 'Back' : 'Done';
+      return [`On a break for ${fmtMin(Math.floor((now - st.asked.shownAt) / MIN))}: click ${button} when you return`];
+    }
     const lines = this.upcoming(now).map((u) => `${u.label} in ${fmtMin((u.due - now) / MIN)}`);
-    if (cfg.sitStand.enabled && this.askedKind() === 'stand') lines.unshift('Time to stand: click Done once you do');
+    if (cfg.sitStand.enabled && this.askedKind() === 'stand') lines.unshift('Time to stand: click Standing once you do');
     if (this.askedKind() === 'place') lines.unshift('Where are you working today? See the small pop-up');
     if (cfg.water.enabled) lines.push(this.waterStatus(now));
     return lines;
@@ -1421,7 +1499,7 @@ class Scheduler {
 
   /** Which icon the tray shows: 'paused', 'call', 'break' or 'normal'. Checked in the same order as status(), so they agree. */
   trayState(mode = 'active') {
-    if (this.isPaused()) return 'paused';
+    if (this.isPaused() && !this.onBreak()) return 'paused';
     if (mode === 'off-hours' || mode === 'away') return 'normal';
     if (this.inCall()) return 'call';
     // A movement break shown as a notification only: nothing to answer, its timer ends it.

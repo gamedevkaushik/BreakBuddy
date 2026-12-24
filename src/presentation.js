@@ -35,6 +35,7 @@ const WHY = {
   eyes: 'Relaxing your focus on something far away eases eye strain from the screen.',
   long: "Step away properly: walk, drink water, look outside. You'll come back sharper.",
   meal: 'Eat away from the screen and give your eyes and mind a real pause.',
+  own: 'Reminders wait. Take the time you need.',
 };
 
 const LABEL = {
@@ -44,6 +45,7 @@ const LABEL = {
   eyes: 'Eye break',
   long: 'Long break',
   meal: 'Meal break',
+  own: 'Your break',
   water: 'Water',
   wrap: 'End of day',
 };
@@ -67,6 +69,13 @@ function headsUpCard(reminder, pres, until) {
 function presentation(reminder, settings) {
   // The tiny pop-ups in a call: never full screen, no system notification.
   if (reminder.mini) return { fullScreen: false, popup: true, notify: false, countdownSec: 0 };
+  // "Take a break now": always full screen, whatever the settings say about reminders, and one click ends it.
+  if (reminder.kind === 'own') {
+    return {
+      fullScreen: true, popup: false, notify: false, countdownSec: 0, lock: false, showDone: true, showSnooze: false, showKeep: false,
+      emergency: false, headsUpSec: 0, headsUpDelay: false, label: LABEL.own, why: WHY.own,
+    };
+  }
   const fs = settings.fullScreen;
   const style = settings.reminders.style;
   const group = GROUP[reminder.kind];

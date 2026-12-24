@@ -56,7 +56,7 @@ for (const [name, idle] of [
     const { sitMin, activeMin } = s.state.stats;
     assert.deepEqual(kinds(run(s, 60.25, 85, idle)), [], 'nothing else comes up during the break');
     assert.equal(s.tick(at(85), idle(85)).mode, 'break');
-    assert.deepEqual(s.status(at(85)), ["On a break for 25m: click Done when you're back"]);
+    assert.deepEqual(s.status(at(85)), ['On a break for 25m: click Back when you return']);
     s.recordResponse(long, 'done', at(85));
     near(s.state.stats.breakMin, 25);
     assert.equal(s.state.stats.sitMin, sitMin);
@@ -101,7 +101,7 @@ test('"Time to stand" unanswered: still sitting; standing starts at Done', () =>
   assert.deepEqual(kinds(run(s, 20.25, 35)), [], 'asked once');
   assert.equal(s.posture(), 'sit');
   assert.equal(s.state.stats.stand, 0);
-  assert.equal(s.status(at(35))[0], 'Time to stand: click Done once you do');
+  assert.equal(s.status(at(35))[0], 'Time to stand: click Standing once you do');
   s.recordResponse(stand, 'done', at(35));
   assert.equal(s.posture(), 'stand');
   assert.equal(s.state.stats.stand, 1);

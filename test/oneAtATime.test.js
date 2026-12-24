@@ -100,7 +100,7 @@ for (const setup of SETUPS) {
           s.recordResponse(r, 'done', at(165));
           assert.equal(s.askedKind(), null);
           assert.equal(s.postureMinutes(at(165)), 0);
-          assert.equal(s.posture(), first === 'stand' ? 'stand' : s.workPosture());
+          assert.equal(s.posture(), first === 'stand' || (first === 'move' && setup === 'sitStand') ? 'stand' : s.workPosture());
           const rested = first !== 'stand' || idle(1); // a break, or time away, already rested the eyes and so on
           if (second === 'meal' || second === 'wrap' || !rested) {
             const got = [];
