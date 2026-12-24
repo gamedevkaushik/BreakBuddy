@@ -34,6 +34,7 @@ contextBridge.exposeInMainWorld('bb', {
   done: (how) => ipcRenderer.send('popup:done', how === 'auto' ? 'auto' : 'click'),
   snooze: (minutes) => ipcRenderer.send('popup:snooze', minutes),
   keepGoing: () => ipcRenderer.send('popup:keep'),
+  back: (p) => ipcRenderer.send('popup:back', p === 'stand' ? 'stand' : 'sit'), // a break at a sit-stand desk is over
   posture: (p) => ipcRenderer.send('popup:posture', p === 'stand' ? 'stand' : 'sit'), // the tiny pop-up in a call
   place: (setup) => ipcRenderer.send('popup:place', String(setup)), // "Where are you working today?"
   startBreak: () => ipcRenderer.send('popup:start'), // the heads-up before a full-screen break

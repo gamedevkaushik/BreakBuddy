@@ -6,6 +6,7 @@ let autoClose = null;
 let until = null; // updates "in 0:30" on the heads-up before a full-screen break
 let mini = false;
 let kind = '';
+let says = false; // the main button says something ("Standing", "Drank a glass"): closing the pop-up doesn't
 
 function fmt(sec) {
   const s = Math.max(0, Math.ceil(sec));
@@ -111,7 +112,14 @@ function show({ reminder, sound, elapsedSec = 0, snooze }) {
     }),
   );
   showPicture($('pic'), reminder.pic);
+  says = Boolean(reminder.doneLabel);
   $('done').textContent = reminder.doneLabel || 'Done';
+  $('done').hidden = Boolean(reminder.back);
+  $('back').hidden = !reminder.back;
+  backButtons($('back'), reminder.back, 'Back', (posture) => {
+    clearTimers();
+    window.bb.back(posture);
+  });
   const keep = reminder.keepGoing;
   $('keep').hidden = !keep;
   if (keep) $('keep').textContent = `Keep ${keep.posture === 'sit' ? 'sitting' : 'standing'} +${keep.minutes} min`;
@@ -173,6 +181,6 @@ document.addEventListener('keydown', (e) => {
   if (e.key === 'Escape' && !mini && !$('snoozeRow').hidden) $('more').click(); // first the snooze choices go
   else if (e.key === 'Escape' && !mini) {
     clearTimers();
-    window.bb.done(kind === 'water' ? 'auto' : 'click'); // Esc doesn't say you drank a glass
+    window.bb.done(says ? 'auto' : 'click');
   }
 });

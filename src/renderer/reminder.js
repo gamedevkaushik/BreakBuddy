@@ -1,6 +1,7 @@
 'use strict';
 
-// Shared by the pop-up and the full-screen break: the movement's picture, and Snooze with more choices behind an arrow.
+// Shared by the pop-up and the full-screen break: the movement's picture, the buttons that end a break at a sit-stand
+// desk, and Snooze with more choices behind an arrow.
 
 /** Show the picture of a movement (assets/moves), or none. */
 function showPicture(img, id) {
@@ -8,6 +9,22 @@ function showPicture(img, id) {
   img.hidden = !known;
   if (known) img.src = `../../assets/moves/${id}.svg`;
   else img.removeAttribute('src');
+}
+
+/** "Back, sitting" and "Back, standing", instead of Done. first: the posture highlighted, on the right; none: no buttons. */
+function backButtons(box, first, word, onBack) {
+  const order = { sit: ['stand', 'sit'], stand: ['sit', 'stand'] }[first] || [];
+  box.replaceChildren(
+    ...order.map((p) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.className = p === first ? 'primary' : 'ghost';
+      b.textContent = `${word}, ${p === 'sit' ? 'sitting' : 'standing'}`;
+      b.dataset.back = p;
+      b.addEventListener('click', () => onBack(p));
+      return b;
+    }),
+  );
 }
 
 /**

@@ -25,7 +25,7 @@ after 25 (made-up clock; it must count as 25 min of break and no sitting), bring
 may start anything), runs a full-screen break in cover mode (left with the real emergency hold) and in lock mode (can't be
 closed, unlocks when its timer ends), the heads-up before one, the snooze choices, own and hidden movements, keyboard shortcuts, and feeds a made-up release list to the update check (it never goes online). It writes `report.json`
 and screenshots into that folder, then exits 0/1 (fails itself after 2 min).
-It takes over a minute: `BREAKBUDDY_SELFTEST_PARTS=popup,headsup` runs only those parts (`SELFTEST_PARTS` in main.js), so two halves with their own
+It takes over a minute: `BREAKBUDDY_SELFTEST_PARTS=popup,headsup` runs only those parts (`SELFTEST_PARTS` in main.js), so parts with their own
 folders can run side by side. It keeps its settings in `<folder>/userdata`,
 never the real install's, with working hours and meal reminders off so it passes at any time of day. Only screenshot visible windows:
 on Linux `capturePage()` of a hidden window never settles.
@@ -55,6 +55,13 @@ on Linux `capturePage()` of a hidden window never settles.
   pop-up the scheduler no longer waits for. Notifications alone can't be answered, so there the timers switch by
   themselves (also the default in tests). Tested in `test/answers.test.js`, and in `test/oneAtATime.test.js` for every
   reminder against every other in every setup plus random days: keep that one green whatever you change here.
+  **Only the user changes the posture at a sit-stand desk** (owner's rule): every path that restarts the timers (time away, sleep, pause,
+  call, changed times, restart, a break skipped or cut short) goes on with `keptPosture()`; only a new working day, another setup or
+  an answer changes it. Breaks end with `reminder.back` (`backChoice()`: "Back, sitting" / "Back, standing", IPC `popup:back`,
+  `recordResponse(..., posture)`); Done from the keyboard, closing or skipping says nothing, so the posture stays. Notifications alone are the
+  exception. After a call, idle time counts from its end (`seenAt`). Tray: "Switch to sitting / standing" = `setPosture(p, now, { undo: false })`.
+  Your own break ("Take a break now", kind `own`, `startBreak()`): always full screen in cover mode, counts up, ends with "Back to work";
+  counted in `stats.away` and `breakMin`, not in the responses; under a minute it never happened. Tested in `test/posture.test.js`.
   Posture: `phase`/`phaseStart`/`phaseDue` hold what the user is doing and when the next cycle reminder is due.
   `keepGoing()` / `continueFrom()` extend the current posture (capped by `maxSitMin`/`maxStandMin`);
   `setPosture()` corrects it: if the user ignored the last automatic switch (`autoFrom`), it is undone and the
@@ -166,11 +173,11 @@ on Linux `capturePage()` of a hidden window never settles.
   `settings.html`/`settings.js` (bind with `data-path="section.key"`), add a test.
 - `appId` is `io.github.breakbuddy` (also used as the Windows AppUserModelID in main.js; keep them in sync).
 
-## Status (v0.4.6, Dec 2026)
+## Status (v0.4.7, Dec 2026)
 
 Pre-1.0: versions stay 0.x (GitHub pre-releases) until the owner decides it's ready for a public 1.0.
 
-Done: everything above; 280 unit tests passing; smoke test passing on Linux.
+Done: everything above; 296 unit tests passing; smoke test passing on Linux.
 **macOS:** runs from source and packaged (Apple silicon, Dec 2026; the self-test passes in both). Not yet checked on a Mac:
 opening a downloaded copy past Gatekeeper, the notifications permission, start at sign-in.
 Mac builds are signed ad hoc (`mac.identity: "-"`), not with an Apple certificate. Don't remove it without a real one:

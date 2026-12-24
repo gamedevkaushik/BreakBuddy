@@ -53,6 +53,7 @@ button { font: inherit; border-radius: 10px; cursor: pointer; border: 1px solid 
 .primary { background: var(--accent); color: #0d1117; font-weight: 650; }
 .ghost { background: transparent; color: var(--fg); border-color: var(--line); }
 .ghost:hover { border-color: var(--muted); }
+.back { display: inline-flex; gap: 12px; }
 .split { display: inline-flex; }
 .split button:first-child { border-radius: 10px 0 0 10px; }
 .split button:last-child { border-radius: 0 10px 10px 0; border-left: 0; padding: 12px 14px; }
@@ -70,4 +71,4 @@ button:focus-visible { outline: 2px solid var(--fg); outline-offset: 3px; }
 .emergency.holding { color: var(--fg); border-color: #e5534b; }
 
 /* Other displays: just the timer and what's happening. */
-.secondary .pic, .secondary .snooze-row, .secondary .lines, .secondary .why, .secondary .actions, .secondary .bottom { display: none !important; }
+.secondary .ring.up, .secondary .pic, .secondary .snooze-row, .secondary .lines, .secondary .why, .secondary .actions, .secondary .bottom { display: none !important; }

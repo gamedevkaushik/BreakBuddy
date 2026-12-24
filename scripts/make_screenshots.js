@@ -94,10 +94,10 @@ async function fullScreen() {
 async function animation() {
   const W = 800;
   const H = 450;
-  const popup = await open('popup.html', 412, 200);
-  let size = [412, 200];
+  const popup = await open('popup.html', 432, 200);
+  let size = [432, 200];
   ipcMain.on('popup:resize', (_e, h) => {
-    size = [412, Math.round(h)];
+    size = [432, Math.round(h)];
     popup.setContentSize(...size);
   });
   popup.webContents.send('popup:show', { sound: false, snooze: { min: 5, choices: SNOOZE_CHOICES }, reminder: { kind: 'move', title: 'Move for 2 minutes', lines: [move.text, 'Then lower the desk and sit.'], sticky: true, countdownSec: 120, pic: move.pic, keepGoing: { posture: 'stand', minutes: 10 } } });
@@ -112,7 +112,7 @@ async function animation() {
     .win { position: absolute; left: 60px; top: 56px; width: 520px; height: 330px; border-radius: 10px; background: #f7f8fa; box-shadow: 0 12px 40px rgb(0 0 0 / 0.35); }
     .win b { display: flex; gap: 6px; padding: 11px 12px; } .win b span { width: 10px; height: 10px; border-radius: 50%; background: #cfd4dc; }
     .win p { margin: 14px 44px; } .win i { display: block; height: 9px; margin: 0 0 12px; border-radius: 4px; background: #d9dde4; }
-    #pop { position: absolute; right: 14px; bottom: 14px; width: 412px; border-radius: 10px; box-shadow: 0 10px 34px rgb(0 0 0 / 0.45); }
+    #pop { position: absolute; right: 14px; bottom: 14px; width: 432px; border-radius: 10px; box-shadow: 0 10px 34px rgb(0 0 0 / 0.45); }
     #mouse { position: absolute; width: 20px; }
   </style><div class="bar"><img src="data:image/png;base64,${icon}"><span>Fri 11:28</span></div><div class="win"><b><span></span><span></span><span></span></b><p>${doc}</p></div>
   <img id="pop"><svg id="mouse" viewBox="0 0 20 28"><path d="M2 2v20l5-4 3.500 8 4-2-3.500-7.500h7z" fill="#111" stroke="#fff" stroke-width="1.600" stroke-linejoin="round"/></svg>`);

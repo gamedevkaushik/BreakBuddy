@@ -16,7 +16,7 @@ function remindersInADay(settings) {
   for (let sec = 0; sec < 9 * 3600; sec += 15) {
     const now = new Date(start.getTime() + sec * 1000);
     if (open && sec >= open.until) {
-      s.recordResponse(open.r, 'done', now);
+      s.recordResponse(open.r, 'done', now, open.r.back); // the highlighted button
       open = null;
     }
     for (const r of s.tick(now, 0).reminders) {

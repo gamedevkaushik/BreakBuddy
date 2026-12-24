@@ -41,21 +41,23 @@ function tickClock() {
 
 /** Buttons while the timer runs, and once it has ended. */
 function setButtons(finished) {
-  const { pres, primary } = state;
+  const { pres, primary, reminder } = state;
   const running = !finished;
-  $('done').hidden = !primary || (running && !pres.showDone);
+  const canEnd = primary && (finished || pres.showDone);
+  $('done').hidden = !canEnd || Boolean(reminder.back);
+  $('back').hidden = !canEnd || !reminder.back;
   $('snoozeBox').hidden = !primary || !running || !pres.showSnooze;
   if ($('snoozeBox').hidden) $('snoozeRow').hidden = true;
   $('keep').hidden = !primary || !running || !pres.showKeep;
   $('emergency').hidden = !primary || !running || !pres.emergency;
-  $('done').textContent = finished && state.endsAt ? 'Done, back to work' : 'Done';
+  $('done').textContent = reminder.doneLabel || (finished && state.endsAt ? 'Done, back to work' : 'Done');
 
   let note = '';
   if (finished && state.endsAt) note = 'Break complete. Nice work.';
-  else if (running && pres.lock) note = 'This screen stays until the timer ends. Done appears then.';
-  else if (running && !pres.showDone) note = 'Done appears when the timer ends.';
+  else if (running && pres.lock) note = `This screen stays until the timer ends. ${reminder.back ? '"Back to work"' : 'Done'} appears then.`;
+  else if (running && !pres.showDone) note = `${reminder.back ? '"Back to work"' : 'Done'} appears when the timer ends.`;
   $('note').textContent = primary ? note : 'Break in progress on your main screen.';
-  if (primary && !$('done').hidden) $('done').focus();
+  if (canEnd) (reminder.back ? $('back').querySelector('.primary') : $('done')).focus();
 }
 
 function finish() {
@@ -93,10 +95,20 @@ function show(data) {
   $('why').textContent = pres.why;
   showPicture($('pic'), reminder.pic);
   offerSnooze(data.snooze);
+  backButtons($('back'), reminder.back, 'Back to work', (posture) => window.bb.back(posture));
   $('ring').classList.remove('finished');
   $('progress').style.strokeDasharray = String(CIRC);
   const total = pres.countdownSec;
-  $('ring').hidden = !data.endsAt;
+  const own = reminder.kind === 'own'; // "Take a break now": no timer to wait for, so it counts up
+  $('ring').hidden = !data.endsAt && !own;
+  $('ring').classList.toggle('up', own);
+  if (own) {
+    const since = Date.now() - (data.elapsedSec || 0) * 1000;
+    const update = () => ($('left').textContent = fmt(Math.floor((Date.now() - since) / 1000)));
+    $('progress').style.strokeDashoffset = '0';
+    update();
+    timer = setInterval(update, 500);
+  }
   if (data.endsAt) {
     const update = () => {
       const left = (data.endsAt - Date.now()) / 1000;
@@ -148,11 +160,17 @@ document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape') return;
   e.preventDefault();
   if (!$('emergency').hidden) startHold(); // hold Esc as well
-  else if (!e.repeat && !$('done').hidden) window.bb.done();
+  else if (!e.repeat) endBreak();
 });
 document.addEventListener('keyup', (e) => {
   if (e.key === 'Escape') stopHold();
 });
+
+/** Esc, or the shortcut for Done: the break is over. It says nothing about sitting or standing, so that doesn't change. */
+function endBreak() {
+  if (!$('back').hidden) window.bb.done();
+  else if (!$('done').hidden) window.bb.done(state.reminder.doneLabel && state.reminder.kind === 'stand' ? 'auto' : 'click');
+}
 
 $('done').addEventListener('click', () => window.bb.done());
 $('keep').addEventListener('click', () => window.bb.keepGoing());
@@ -163,6 +181,9 @@ window.bb.onBreakShow(show);
 // Done and Snooze from the keyboard: only while their buttons show.
 window.bb.onPress((name) => {
   if (!state) return;
-  if (name === 'done' && !$('done').hidden) $('done').click();
+  if (name === 'done') {
+    if (!$('back').hidden) endBreak();
+    else if (!$('done').hidden) $('done').click();
+  }
   if (name === 'snooze' && !$('snoozeBox').hidden) $('snooze').click();
 });

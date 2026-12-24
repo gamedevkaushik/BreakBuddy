@@ -259,8 +259,8 @@ function saveHistory(now = new Date(), force = false) {
 }
 
 /** What the user did with the reminder on screen (not "Try one" samples). */
-function recordResponse(reminder, outcome) {
-  if (scheduler.recordResponse(reminder, outcome)) saveHistory(new Date(), true);
+function recordResponse(reminder, outcome, posture = null) {
+  if (scheduler.recordResponse(reminder, outcome, new Date(), posture)) saveHistory(new Date(), true);
 }
 
 function historyInfo() {
@@ -501,6 +501,7 @@ function showFullScreen(reminder, pres) {
         primary,
         sound: primary && store.data.reminders.sound,
         endsAt,
+        elapsedSec: breakElapsed(reminder),
         snooze: snoozeOffer(reminder),
         holdMs: EMERGENCY_HOLD_MS,
       });
@@ -588,7 +589,7 @@ function ensurePopup() {
   if (popupWin && !popupWin.isDestroyed()) return popupWin;
   popupReady = false;
   popupWin = new BrowserWindow({
-    width: 412,
+    width: 432,
     height: 200,
     show: false,
     frame: false,
@@ -627,7 +628,7 @@ function ensurePopup() {
       present(currentReminder); // closing it doesn't say whether you sit or stand
       return;
     }
-    recordResponse(currentReminder, currentReminder.kind === 'water' ? 'auto' : 'done'); // nor that you drank a glass
+    recordResponse(currentReminder, currentReminder.doneLabel ? 'auto' : 'done'); // nor that you stood up, or drank a glass
     afterAnswer();
   });
   return popupWin;
@@ -652,7 +653,7 @@ function placePopup(height) {
   const { workArea } = screen.getAllDisplays().find((d) => d.id === popupAnchor.display);
   const mini = Boolean(popupCard && popupCard.mini);
   // Fonts differ: Linux's default needs more room for "Where are you working today?".
-  const w = !mini ? 412 : ['place', 'note'].includes(popupCard.kind) ? 300 : 250;
+  const w = !mini ? 432 : ['place', 'note'].includes(popupCard.kind) ? 300 : 250;
   const h = Math.max(mini ? 34 : 150, Math.min(420, Math.round(height)));
   const x = Math.max(workArea.x, Math.min(popupAnchor.right, workArea.x + workArea.width) - w);
   const y = Math.max(workArea.y, Math.min(popupAnchor.bottom, workArea.y + workArea.height) - h);
@@ -695,6 +696,12 @@ function afterAnswer() {
 
 ipcMain.on('popup:done', (_e, how) => {
   recordResponse(currentReminder, how === 'auto' ? 'auto' : 'done');
+  afterAnswer();
+});
+/** "Back, sitting" / "Back, standing" on a break at a sit-stand desk. */
+ipcMain.on('popup:back', (_e, posture) => {
+  if (!currentReminder || !currentReminder.back || !['sit', 'stand'].includes(posture)) return;
+  recordResponse(currentReminder, 'done', posture);
   afterAnswer();
 });
 ipcMain.on('popup:snooze', (_e, minutes) => {
@@ -808,9 +815,31 @@ function dropCyclePopups() {
   if (currentReminder && slot(currentReminder) === 'cycle') nextPopup();
 }
 
-function correctPosture(posture) {
-  if (keepInStep(() => scheduler.setPosture(posture, new Date()))) dropCyclePopups();
+function correctPosture(posture, options) {
+  if (keepInStep(() => scheduler.setPosture(posture, new Date(), options))) dropCyclePopups();
+  if (lastMode === 'break' && !scheduler.onBreak()) lastMode = 'active';
   refreshTray();
+}
+
+/** "Take a break now": a full-screen break that lasts until "Back to work". */
+function takeBreakNow() {
+  if (scheduler.onBreak()) return;
+  // What was on screen gives way: a reminder that needs an answer comes back if it's still due after the break.
+  const later = [currentReminder, ...popupQueue].filter((r) => r && r.kind === 'wrap' && !r.test);
+  popupQueue = [];
+  const reminder = keepInStep(() => scheduler.startBreak(new Date()));
+  popupQueue = later;
+  clearHeadsUp();
+  currentReminder = reminder;
+  present(reminder);
+  lastMode = 'break';
+  refreshTray();
+}
+
+/** Not in a call (that clears the screen), nor outside working hours (nothing is counted then). */
+function breakItems() {
+  if (scheduler.onBreak() || lastMode === 'off-hours') return [];
+  return [{ label: 'Take a break now', enabled: !scheduler.inCall(), click: () => takeBreakNow() }];
 }
 
 const SETUP_LABELS = {
@@ -822,23 +851,25 @@ const SETUP_LABELS = {
 const WORD = { sit: 'Sitting', stand: 'Standing', move: 'Moving', rest: 'Resting' };
 
 function postureItems() {
+  const single = scheduler.isSingle();
+  if (scheduler.isPaused() || !(['active', 'break', 'away'].includes(lastMode) || (lastMode === 'call' && !single))) return [];
+  const say = (label, p, options) => ({ label, click: () => correctPosture(p, options) });
+  if (!single && store.data.sitStand.enabled) {
+    if (scheduler.onBreak()) return [say('Back, sitting', 'sit'), say('Back, standing', 'stand'), { type: 'separator' }];
+    if (scheduler.postureUnknown()) return [say("I'm sitting", 'sit'), say("I'm standing", 'stand'), { type: 'separator' }];
+  }
   const posture = scheduler.posture();
-  const inCall = lastMode === 'call' && scheduler.asksInCall();
-  if (!posture || !(inCall || ['active', 'break'].includes(lastMode)) || scheduler.onBigBreak()) return [];
+  if (!posture || scheduler.onBigBreak()) return [];
   const now = new Date();
   const mins = fmtMin(scheduler.postureMinutes(now));
   const items = [];
-  if (!scheduler.isSingle()) {
-    // Sit-stand desk: pick the real posture; undoes an ignored switch or switches now.
-    if (posture === 'move') items.push({ label: `Moving · ${mins}`, enabled: false });
-    for (const p of ['sit', 'stand']) {
-      items.push({
-        label: posture === p ? `${WORD[p]} · ${mins}` : WORD[p],
-        type: 'radio',
-        checked: posture === p,
-        click: () => correctPosture(p),
-      });
-    }
+  if (!single) {
+    // Sit-stand desk: switch now, whatever the timers say. Only a switch BreakBuddy made by itself can be undone.
+    items.push({ label: `${WORD[posture]} · ${mins}`, enabled: false });
+    for (const p of ['sit', 'stand']) if (p !== posture) items.push(say(`Switch to ${WORD[p].toLowerCase()}`, p, { undo: false }));
+    if (['stand', 'sit'].includes(scheduler.askedKind())) items.push(say(`Still ${WORD[posture].toLowerCase()}`, posture)); // the answer to "Time to stand"
+    const before = scheduler.undoablePosture();
+    if (before && before !== posture) items.push(say(before === 'sit' ? "I didn't stand up: still sitting" : "I didn't sit down: still standing", before));
   } else {
     // One working posture: show it, undo an ignored break, or record a break taken early.
     const work = scheduler.workPosture();
@@ -893,7 +924,7 @@ function pauseFor(minutes) {
 }
 
 function resumeReminders() {
-  scheduler.resume(new Date());
+  keepInStep(() => scheduler.resume(new Date()));
   tick(); // updates the mode (no longer 'paused') and the tray
 }
 
@@ -964,6 +995,7 @@ function buildMenu() {
     ...postureItems(),
     ...waterItems(),
     ...callItems(),
+    ...breakItems(),
     {
       label: 'I just took a break',
       click: () => {
@@ -1097,8 +1129,9 @@ function pageWindow(file, options, load) {
 function sampleReminder(kind) {
   const c = store.data;
   const move = moveAt(c, 0);
+  const back = (posture) => (c.setup === 'sitStand' && c.sitStand.enabled ? { back: posture } : {});
   const tip = tipsFor(c.setup).find((t) => t.startsWith('Posture')) || tipsFor(c.setup)[0];
-  let cycleBreak = { kind: 'move', title: `Move for ${c.sitStand.moveMin} minutes`, lines: [move.text, 'Then lower the desk and sit.'], sticky: false, countdownSec: c.sitStand.moveMin * 60, pic: move.pic };
+  let cycleBreak = { kind: 'move', title: `Move for ${c.sitStand.moveMin} minutes`, lines: [move.text, 'Then lower the desk and sit.'], sticky: false, countdownSec: c.sitStand.moveMin * 60, pic: move.pic, ...back('sit') };
   if (c.setup !== 'sitStand') {
     const { breakMin } = c.cycles[c.setup];
     const text = breakCopy(c.setup, breakMin);
@@ -1112,11 +1145,11 @@ function sampleReminder(kind) {
     };
   }
   const samples = {
-    stand: { kind, title: 'Time to stand', lines: [`Raise the desk and stand for ${c.sitStand.standMin} minutes.`, EYES_TOO], sticky: true },
+    stand: { kind, title: 'Time to stand', lines: [`Raise the desk and stand for ${c.sitStand.standMin} minutes.`, EYES_TOO], sticky: true, doneLabel: 'Standing' },
     move: cycleBreak,
     eyes: { kind, title: '20-20-20 eye break', lines: ['Look at something about 6 m (20 ft) away for 20 seconds.', tip], sticky: false, countdownSec: 20, pic: 'look-far' },
-    long: { kind, title: `Long break: ${c.longBreak.durationMin} minutes`, lines: ['Leave the desk: walk (outside if you can), drink water, look far away.'], sticky: true, countdownSec: c.longBreak.durationMin * 60 },
-    meal: { kind, title: `${(c.meals[0] && c.meals[0].label) || 'Meal'} break`, lines: ['Step away from the desk for 30 minutes or more.'], sticky: true },
+    long: { kind, title: `Long break: ${c.longBreak.durationMin} minutes`, lines: ['Leave the desk: walk (outside if you can), drink water, look far away.'], sticky: true, countdownSec: c.longBreak.durationMin * 60, ...back('sit') },
+    meal: { kind, title: `${(c.meals[0] && c.meals[0].label) || 'Meal'} break`, lines: ['Step away from the desk for 30 minutes or more.'], sticky: true, ...back('sit') },
     water: { kind, title: 'Drink some water', lines: [`Your goal is ${c.water.goal} glasses today.`, 'Keep a glass or bottle on the desk to make it easy.'], sticky: false, doneLabel: 'Drank a glass', snoozeMin: 15 },
   };
   if (kind === 'call' && !(c.setup === 'sitStand' && c.calls.askPosture)) {
@@ -1258,7 +1291,7 @@ const SELFTEST_SETUPS = [
   { setup: 'sitOnly', work: 'sit', kind: 'move', title: /^Stand up and move: 3 min$/, undo: "I didn't move: still sitting", early: 'I just moved' },
   { setup: 'standOnly', work: 'stand', kind: 'rest', title: /^Rest your legs: 5 min$/, undo: "I didn't rest: still standing", early: 'I just rested my legs' },
   { setup: 'home', work: 'sit', kind: 'move', title: /^Get up and move: 3 min$/, undo: "I didn't move: still sitting", early: 'I just moved' },
-  { setup: 'sitStand', work: 'sit', kind: 'stand', title: /^Time to stand$/, undo: /^Sitting · \d+m$/ }, // still sitting until Done
+  { setup: 'sitStand', work: 'sit', kind: 'stand', title: /^Time to stand$/, undo: 'Still sitting' }, // still sitting until "Standing"
 ];
 
 /** Switch to a setup from the tray, bring its cycle reminder up in the real pop-up, then undo it from the tray. */
@@ -1926,16 +1959,16 @@ async function selfTestBreak(step, shots) {
     `({ left: document.getElementById('left').textContent, title: document.getElementById('title').textContent })`,
   );
   await capture(popupWin, 'popup-break-over', shots);
-  step('break: still the break until Done', () => {
+  step('break: still the break until Back', () => {
     if (lastMode !== 'break' || !currentReminder || currentReminder.kind !== 'long' || !popupWin.isVisible()) throw new Error(`mode ${lastMode}`);
     if (!/^\+0:0\d$/.test(ui.left)) throw new Error(`timer shows ${ui.left}`);
-    if (menuLabels()[0] !== "On a break for 25m: click Done when you're back") throw new Error(menuLabels()[0]);
+    if (menuLabels()[0] !== 'On a break for 25m: click Back when you return') throw new Error(menuLabels()[0]);
     if (popupQueue.length) throw new Error(`${popupQueue[0].kind} waiting behind it`);
     if (trayShows.state !== 'break') throw new Error(`the tray shows ${trayShows.state}`);
   });
-  await popupWin.webContents.executeJavaScript(`document.getElementById('done').click()`);
+  await popupWin.webContents.executeJavaScript(`document.querySelector('[data-back="sit"]').click()`);
   await wait(400);
-  step('break: Done counts 25 min of break, and sitting starts now', () => {
+  step('break: "Back, sitting" counts 25 min of break, and sitting starts now', () => {
     if (trayShows.state !== 'normal') throw new Error(`the tray still shows ${trayShows.state}`);
     const got = st.stats.breakMin - breakMin;
     if (Math.abs(got - 25) > 0.5) throw new Error(`break ${got} min`);
@@ -1953,13 +1986,81 @@ async function selfTestBreak(step, shots) {
     popupWin.destroy();
     if (scheduler.askedKind() || currentReminder) throw new Error(`still waiting for ${scheduler.askedKind()}`);
   });
+  await selfTestOwnBreak(step, shots);
+}
+
+/** Sitting and standing from the tray, and "Take a break now". */
+async function selfTestOwnBreak(step, shots) {
+  const st = scheduler.state;
+  const ago = (min) => new Date(Date.now() - min * 60000);
+  const main = () => breakWins.find((b) => b.primary);
+  const buttons = () => main().win.webContents.executeJavaScript(
+    `[...document.querySelectorAll('button')].filter((b) => b.offsetParent).map((b) => b.textContent)`,
+  );
+  const press = (selector) => main().win.webContents.executeJavaScript(`document.querySelector('${selector}').click(); true`);
+  popupQueue = [];
+  currentReminder = null;
+  scheduler.reset(new Date(), true, 'sit');
+  tick();
+  st.phaseStart = ago(12);
+  step('switch: standing and sitting again each start now', () => {
+    clickMenu('Switch to standing');
+    if (scheduler.posture() !== 'stand' || scheduler.postureMinutes(new Date()) > 0.1) throw new Error(`${scheduler.posture()} since ${st.phaseStart}`);
+    st.phaseStart = ago(3);
+    clickMenu('Switch to sitting');
+    if (scheduler.posture() !== 'sit' || scheduler.postureMinutes(new Date()) > 0.1) throw new Error(`${scheduler.posture()} since ${st.phaseStart}`);
+    if (menuLabels().includes('Switch to sitting')) throw new Error(JSON.stringify(menuLabels()));
+  });
+  clickMenu('Switch to standing');
+  const { away, breakMin } = st.stats;
+  clickMenu('Take a break now');
+  await wait(1500);
+  const shown = main() ? await buttons() : [];
+  step('own break: full screen, with the ways back', () => {
+    if (breakWins.length !== screen.getAllDisplays().length || !breakWins.every((b) => b.win.isVisible())) throw new Error(`${breakWins.length} windows`);
+    if (shown.join() !== 'Back to work, sitting,Back to work, standing') throw new Error(JSON.stringify(shown));
+    if (breakLocked || trayShows.state !== 'break' || lastMode !== 'break') throw new Error(`mode ${lastMode}, tray ${trayShows.state}`);
+    if (menuLabels().includes('Take a break now') || !menuLabels().includes('Back, sitting')) throw new Error(JSON.stringify(menuLabels()));
+  });
+  st.asked.shownAt = new Date(st.asked.shownAt - 25 * 60000);
+  st.lastTick = new Date(st.lastTick - 25 * 60000);
+  st.phaseDue = ago(1);
+  tick();
+  present(currentReminder);
+  await wait(1200);
+  const up = await main().win.webContents.executeJavaScript(`document.getElementById('left').textContent`);
+  await capture(main().win, 'break-own', shots);
+  step('own break: goes on until the button, counting up', () => {
+    if (!/^25:0\d$/.test(up)) throw new Error(`shows ${up}`);
+    if (popupQueue.length || menuLabels()[0] !== 'On a break for 25m: click Back to work when you return') throw new Error(menuLabels()[0]);
+  });
+  await press('[data-back="stand"]');
+  await wait(500);
+  step('own break: back to work, still standing', () => {
+    if (breakWins.length || currentReminder) throw new Error('still on screen');
+    if (scheduler.posture() !== 'stand' || scheduler.postureMinutes(new Date()) > 0.1) throw new Error(`${scheduler.posture()} since ${st.phaseStart}`);
+    if (st.stats.away !== away + 1 || Math.abs(st.stats.breakMin - breakMin - 25) > 0.5) throw new Error(`${st.stats.away - away} breaks, ${st.stats.breakMin - breakMin} min`);
+    if (trayShows.state !== 'normal') throw new Error(`the tray shows ${trayShows.state}`);
+  });
+  switchSetup('home');
+  tick();
+  clickMenu('Take a break now');
+  await wait(1500);
+  const one = main() ? await buttons() : [];
+  await press('#done');
+  await wait(500);
+  step('own break: one button at a desk without standing', () => {
+    if (one.join() !== 'Back to work') throw new Error(JSON.stringify(one));
+    if (breakWins.length || scheduler.onBreak()) throw new Error('still on a break');
+  });
+  switchSetup('sitStand');
 }
 
 /**
  * Every kind of reminder in the real pop-up, one after the other. Those that need an answer are left alone while all the
  * others come due behind them: nothing else shows, the posture stays, and only the Done click starts the next one.
  */
-async function selfTestEveryReminder(step) {
+async function selfTestEveryReminder(step, shots) {
   const normal = store.data;
   const stats = structuredClone(scheduler.state.stats);
   const click = (id) => popupWin.webContents.executeJavaScript(`document.getElementById('${id}').click()`);
@@ -1992,7 +2093,7 @@ async function selfTestEveryReminder(step) {
     const on = { ...store.data, setup, meals: [], eyes: { ...store.data.eyes, enabled: true }, longBreak: { ...store.data.longBreak, enabled: true } };
     scheduler.updateSettings(store.save({ ...on, water: { ...on.water, enabled: true }, workdayNudge: { enabled: true, hours: 8 } }), new Date());
     st.snoozed = [];
-    scheduler.reset(new Date(), true);
+    scheduler.reset(new Date(), true, scheduler.workPosture());
     st.wrapShown = true;
     st.stats.activeMin = 10;
     if (kind === 'move') scheduler.setPosture('stand', new Date());
@@ -2029,7 +2130,16 @@ async function selfTestEveryReminder(step) {
       });
     }
     // Only this reminder's own answer is being checked: what waited behind it would come up at the next tick.
-    await click('done');
+    if (kind === 'move' && currentReminder.back) {
+      const rows = await popupWin.webContents.executeJavaScript(
+        `new Set([...document.querySelectorAll('footer button')].filter((x) => x.offsetParent).map((x) => Math.round(x.getBoundingClientRect().top))).size`,
+      );
+      await capture(popupWin, 'popup-move', shots);
+      await popupWin.webContents.executeJavaScript(`document.querySelector('[data-back="sit"]').click()`);
+      step('every reminder: the move break says how you are back, on two rows at most', () => {
+        if (rows > 2) throw new Error(`${rows} rows of buttons`);
+      });
+    } else await click('done');
     await wait(250);
     step(`every reminder: Done on ${kind}`, () => {
       if (scheduler.askedKind() || currentReminder) throw new Error(`still waiting for ${scheduler.askedKind()}`);
@@ -2040,7 +2150,7 @@ async function selfTestEveryReminder(step) {
   }
   scheduler.updateSettings(store.save(normal), new Date());
   st.snoozed = [];
-  scheduler.reset(new Date(), true);
+  scheduler.reset(new Date(), true, scheduler.workPosture());
   st.wrapShown = true;
   st.stats = stats; // without the made-up numbers
 }

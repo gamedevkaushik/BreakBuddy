@@ -19,7 +19,11 @@ Runs quietly in the system tray (menu bar on macOS) on **Windows, macOS and Linu
   the tray menu switches with one click. Each place keeps its own times
 - **29 short movements**: neck, shoulders, back, chest, hips, legs, feet, wrists, eyes and walking, each with a small moving picture and matched to the setups it
   suits. Switch off the ones you don't want, and add your own (from a physiotherapist, say): Settings → Breaks → *Movements*
-- **Keep going or correct it**: comfortable? *Keep sitting* / *Keep standing* adds 10 minutes (up to a limit you set). Didn't switch when reminded? Pick *Sitting* or *Standing* in the tray menu and the next reminder is based on when you really changed position
+- **Keep going or correct it**: comfortable? *Keep sitting* / *Keep standing* adds 10 minutes (up to a limit you set). Switched on your own? *Switch to sitting* / *Switch to standing* in the tray menu
+  starts it right away
+- **Never guesses whether you sit or stand**: at a sit-stand desk only you change it, with a button or from the tray menu. A timer, a call,
+  a pause or time away never does, and a break ends with *Back, sitting* or *Back, standing*
+- **Take a break now** (tray menu): covers the screen and counts the time until you click *Back to work*. Reminders wait
 - **Gentle, Balanced or Frequent**: one choice (Settings → Setup → *How often*) sets how often every reminder comes, so you don't have to
   tune each time. Change any time yourself and it becomes *Your own times*
 - **20-20-20 eye breaks**: every 20 minutes look about 6 m (20 ft) away for 20 seconds. When it's nearly time to stand, move
@@ -42,7 +46,7 @@ Runs quietly in the system tray (menu bar on macOS) on **Windows, macOS and Linu
 - **End-of-day nudge** after a set number of active hours
 - **Working hours and days**, including shifts that run past midnight (e.g. 15:00 to 00:30)
 - **Knows when you step away**: no keyboard/mouse activity, a locked screen or sleep counts as a break and the timers restart
-- **Counts what you really do**: a break lasts until you click Done, even if you take 25 minutes instead of 15, and
+- **Counts what you really do**: a break lasts until you say you're back, even if you take 25 minutes instead of 15, and
   you're only counted as standing once you say so. One reminder at a time: the next waits until you answer (with system notifications alone, the timers go on by themselves)
 - **Pop-up reminders** with a countdown, Done and Snooze (they still show in Do Not Disturb), or system notifications, or both.
   They open on the screen you're using, or always on the main one

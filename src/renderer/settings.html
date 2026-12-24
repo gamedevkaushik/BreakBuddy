@@ -127,7 +127,7 @@
           <label>After a correction, remind me no sooner than <span class="num"><input type="number" min="1" max="30" data-path="sitStand.graceMin" /> min</span></label>
         </div>
         <p class="hint dep" data-dep="sitStand.enabled">Comfortable where you are? Use <b>Keep going</b> on a reminder, up to the max time.
-          Didn't follow a reminder? Correct it in the tray menu (<b>Sitting / Standing</b>, or <b>I didn't move</b>): BreakBuddy counts from when you really changed position.</p>
+          Changed position on your own? Say so in the tray menu (<b>Switch to sitting / standing</b>), or <b>I didn't move</b> after a reminder you didn't follow. At a sit-stand desk only you change it: a timer, a call or time away never does (unless reminders are only system notifications, which can't be answered).</p>
       </section>
     </div>
 
@@ -316,7 +316,7 @@
               <span><b>Lock until the timer ends</b><small>Comes straight back if you switch away, and no Done or Snooze until the break is over.</small></span></label>
           </div>
           <div class="row" id="earlyExits">
-            <label class="inline"><input type="checkbox" data-path="fullScreen.showDone" /> Show <b>Done</b> to finish early</label>
+            <label class="inline"><input type="checkbox" data-path="fullScreen.showDone" /> Show <b>Done</b> (or <b>Back to work</b>) to finish early</label>
             <label class="inline"><input type="checkbox" data-path="fullScreen.showSnooze" /> Show <b>Snooze</b> and <b>Keep going</b></label>
           </div>
           <p class="hint" id="fsHint"></p>
@@ -367,7 +367,7 @@
           shown only as a notification, or still open when BreakBuddy quit. A snoozed reminder comes back, so it can have two answers.</p>
       </section>
       <p class="hint">Active time is time at the computer during working hours, not counting time away. Sitting and standing follow the
-        movement cycle, as corrected from the tray. Your history stays on this computer; Settings → General sets how long it's kept.</p>
+        movement cycle, and what you say in the tray menu. Your history stays on this computer; Settings → General sets how long it's kept.</p>
     </div>
 
     <div class="panel" role="tabpanel" id="panel-general" aria-labelledby="tab-general" hidden>
